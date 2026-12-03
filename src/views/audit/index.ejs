@@ -1,0 +1,105 @@
+<%- include('../layouts/header') %>
+
+<div class="space-y-6">
+
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <nav class="flex text-xs text-slate-400 mb-1" aria-label="Breadcrumb">
+        <a href="/" class="hover:text-slate-600">Dashboard</a>
+        <span class="mx-2">/</span>
+        <span class="text-slate-600 font-medium">Log Audit</span>
+      </nav>
+      <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Log Audit Aktivitas Sistem</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+        Rekam jejak seluruh perubahan bobot, matriks, skenario, run, arsip soft delete, login, serta percobaan mutasi yang ditolak.
+      </p>
+    </div>
+    <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-palm-100 text-palm-800 font-bold text-xs border border-palm-300">
+      <i class="fas fa-user-shield mr-1.5 text-palm-600"></i> Khusus Admin
+    </span>
+  </div>
+
+  <!-- Filter Bar -->
+  <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+    <form action="/audit" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+      <div>
+        <label for="status" class="block font-semibold text-slate-600 mb-1">Status Aksi</label>
+        <select id="status" name="status" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+          <option value="all" <%= filters.status === 'all' ? 'selected' : '' %>>Semua Status</option>
+          <option value="BERHASIL" <%= filters.status === 'BERHASIL' ? 'selected' : '' %>>Berhasil</option>
+          <option value="DITOLAK" <%= filters.status === 'DITOLAK' ? 'selected' : '' %>>Ditolak</option>
+        </select>
+      </div>
+      <div>
+        <label for="action" class="block font-semibold text-slate-600 mb-1">Jenis Aksi</label>
+        <select id="action" name="action" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+          <option value="all" <%= filters.action === 'all' ? 'selected' : '' %>>Semua Aksi</option>
+          <% ['BUAT_RUN', 'UBAH_BOBOT', 'UBAH_MATRIKS', 'RESET_DEFAULT', 'BUAT_SKENARIO', 'SALIN_SKENARIO', 'UBAH_BOBOT_SKENARIO', 'HAPUS_RIWAYAT', 'KOSONGKAN_RIWAYAT', 'LOGIN_BERHASIL', 'LOGIN_GAGAL', 'MUTASI_DITOLAK', 'CSRF_DITOLAK'].forEach(act => { %>
+            <option value="<%= act %>" <%= filters.action === act ? 'selected' : '' %>><%= act %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div>
+        <label for="q" class="block font-semibold text-slate-600 mb-1">Cari Pengguna / Detail</label>
+        <input type="text" id="q" name="q" value="<%= filters.q %>" placeholder="Misal: viewer, bobot..."
+          class="w-full px-3 py-2 rounded-lg border border-slate-300">
+      </div>
+      <div class="flex items-end space-x-2">
+        <button type="submit" class="flex-1 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-lg">
+          <i class="fas fa-filter mr-1"></i> Saring
+        </button>
+        <a href="/audit" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold rounded-lg" title="Reset">
+          <i class="fas fa-undo"></i>
+        </a>
+      </div>
+    </form>
+  </div>
+
+  <!-- Audit Table -->
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 text-xs">
+        <thead class="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
+          <tr>
+            <th class="px-3 py-3 text-center w-14">ID</th>
+            <th class="px-4 py-3 text-left">Waktu</th>
+            <th class="px-4 py-3 text-left">Pengguna (Peran)</th>
+            <th class="px-4 py-3 text-left">Aksi</th>
+            <th class="px-3 py-3 text-center">Status</th>
+            <th class="px-4 py-3 text-left">Detail</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 bg-white">
+          <% if (logs && logs.length > 0) { %>
+            <% logs.forEach(log => { %>
+              <tr class="hover:bg-slate-50/70">
+                <td class="px-3 py-3 text-center font-mono text-slate-400">#<%= log.id %></td>
+                <td class="px-4 py-3 font-mono text-[11px] text-slate-600"><%= log.created_at %></td>
+                <td class="px-4 py-3">
+                  <span class="font-bold text-slate-800"><%= log.username %></span>
+                  <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono"><%= log.role %></span>
+                </td>
+                <td class="px-4 py-3 font-mono font-bold text-slate-800"><%= log.action %></td>
+                <td class="px-3 py-3 text-center">
+                  <% if (log.status === 'DITOLAK') { %>
+                    <span class="px-2 py-0.5 rounded bg-red-100 text-red-800 font-bold text-[10px]">DITOLAK</span>
+                  <% } else { %>
+                    <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">BERHASIL</span>
+                  <% } %>
+                </td>
+                <td class="px-4 py-3 text-slate-600 leading-relaxed"><%= log.detail %></td>
+              </tr>
+            <% }) %>
+          <% } else { %>
+            <tr>
+              <td colspan="6" class="px-4 py-10 text-center text-slate-400">Belum ada catatan log audit.</td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<%- include('../layouts/footer') %>

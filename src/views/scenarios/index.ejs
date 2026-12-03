@@ -1,0 +1,303 @@
+<%- include('../layouts/header') %>
+
+<div class="space-y-6">
+
+  <!-- Header & Status Hak Akses -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <nav class="flex text-xs text-slate-400 mb-1" aria-label="Breadcrumb">
+        <a href="/" class="hover:text-slate-600">Dashboard</a>
+        <span class="mx-2">/</span>
+        <span class="text-slate-600 font-medium">Skenario Bobot</span>
+      </nav>
+      <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Skenario Bobot & Analisis Sensitivitas</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+        Kelola skenario bobot kriteria dan bandingkan pergeseran pemenang serta peringkat pada kondisi bibit yang sama.
+      </p>
+    </div>
+
+    <div class="flex items-center space-x-2">
+      <% if (isAdmin) { %>
+        <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-palm-100 text-palm-800 font-bold text-xs border border-palm-300">
+          <i class="fas fa-unlock mr-1.5 text-palm-600"></i> Mode Admin Aktif
+        </span>
+      <% } else { %>
+        <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border border-slate-300">
+          <i class="fas fa-eye mr-1.5 text-slate-500"></i> Mode Lihat-Saja (Read-Only)
+        </span>
+      <% } %>
+    </div>
+  </div>
+
+  <!-- Info Perlindungan Snapshot -->
+  <div class="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-950 text-xs flex items-start space-x-2.5 shadow-sm">
+    <i class="fas fa-shield-alt text-blue-600 text-base mt-0.5 flex-shrink-0"></i>
+    <span>
+      <strong>Integritas Snapshot (V08):</strong> Mengubah bobot satu skenario hanya memengaruhi skenario tersebut untuk run baru dan <strong>tidak pernah menimpa atau mengubah hasil run riwayat yang sudah tersimpan</strong> maupun skenario lainnya.
+    </span>
+  </div>
+
+  <!-- SECTION 1: DAFTAR & EDITOR BOBOT SKENARIO -->
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div class="p-5 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <h2 class="font-bold text-slate-800 text-base flex items-center">
+          <i class="fas fa-layer-group text-palm-600 mr-2"></i> Daftar Skenario Bobot (<%= scenarios.length %>)
+        </h2>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Validasi V01–V02: arah hanya benefit/cost, bobot bernilai 0 sampai 1, total tiap skenario = 1.00 (toleransi <%= weightTolerance %>).
+        </p>
+      </div>
+    </div>
+
+    <div class="p-5 space-y-4">
+      <% scenarios.forEach(sc => { 
+        const sumW = Object.values(sc.weights || {}).reduce((acc, v) => acc + Number(v), 0);
+        const validW = Math.abs(sumW - 1.0) <= weightTolerance;
+      %>
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200/70 mb-3">
+            <div>
+              <div class="flex items-center space-x-2">
+                <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-palm-100 text-palm-800 border border-palm-200"><%= sc.code %></span>
+                <h3 class="font-bold text-slate-900 text-sm"><%= sc.name %></h3>
+                <% if (sc.is_default) { %>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Acuan Dasar</span>
+                <% } %>
+              </div>
+              <p class="text-xs text-slate-500 mt-1"><%= sc.description || '-' %></p>
+            </div>
+            <div class="text-right text-xs">
+              <span class="font-mono font-bold px-2.5 py-1 rounded-lg border <%= validW ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200' %>">
+                Total: <%= sumW.toFixed(4) %>
+              </span>
+            </div>
+          </div>
+
+          <form action="/skenario/<%= sc.id %>/bobot" method="POST" class="grid grid-cols-2 sm:grid-cols-5 gap-3 items-end">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <% criteria.forEach(c => { %>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <%= c.code %> (<%= c.name %>)
+                </label>
+                <input type="number" step="any" min="0" max="1" name="w_<%= c.code %>"
+                  value="<%= Number(sc.weights[c.code] ?? c.weight) %>"
+                  <%= isAdmin ? '' : 'disabled' %> required
+                  class="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono font-bold text-xs bg-white focus:outline-none focus:ring-2 focus:ring-palm-500">
+              </div>
+            <% }) %>
+
+            <div>
+              <% if (isAdmin) { %>
+                <button type="submit" class="w-full px-3 py-2 rounded-lg bg-palm-600 hover:bg-palm-700 text-white font-bold text-xs transition shadow-sm">
+                  <i class="fas fa-save mr-1"></i> Simpan Bobot
+                </button>
+              <% } else { %>
+                <span class="block text-center px-3 py-2 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-medium border border-slate-200">
+                  Hanya Admin
+                </span>
+              <% } %>
+            </div>
+          </form>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+
+  <!-- SECTION 2: BUAT / SALIN SKENARIO BARU (HANYA ADMIN) -->
+  <% if (isAdmin) { %>
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+      <div class="pb-3 border-b border-slate-100 mb-4">
+        <h2 class="font-bold text-slate-800 text-base flex items-center">
+          <i class="fas fa-plus-circle text-palm-600 mr-2"></i> Buat atau Salin Skenario Baru
+        </h2>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Isi bobot baru (jumlah = 1.00) atau pilih skenario sumber untuk menyalin bobot awalnya.
+        </p>
+      </div>
+
+      <form action="/skenario/buat" method="POST" class="space-y-4">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+          <div>
+            <label for="new_name" class="block font-semibold text-slate-700 mb-1">Nama Skenario <span class="text-red-500">*</span></label>
+            <input type="text" id="new_name" name="name" maxlength="80" required placeholder="Misal: Prioritas Bibit Muda"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-palm-500">
+          </div>
+          <div>
+            <label for="copy_from_id" class="block font-semibold text-slate-700 mb-1">Salin Bobot Dari (Opsional)</label>
+            <select id="copy_from_id" name="copy_from_id" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-palm-500">
+              <option value="">-- Gunakan input bobot di bawah --</option>
+              <% scenarios.forEach(sc => { %>
+                <option value="<%= sc.id %>"><%= sc.name %> (<%= Object.values(sc.weights).map(v => Number(v).toFixed(2)).join('/') %>)</option>
+              <% }) %>
+            </select>
+          </div>
+          <div>
+            <label for="new_desc" class="block font-semibold text-slate-700 mb-1">Keterangan</label>
+            <input type="text" id="new_desc" name="description" maxlength="300" placeholder="Alasan perubahan prioritas bobot..."
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-palm-500">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <% criteria.forEach(c => { %>
+            <div>
+              <label for="new_w_<%= c.code %>" class="block font-semibold text-slate-700 mb-1"><%= c.code %> - <%= c.name %></label>
+              <input type="number" step="any" min="0" max="1" id="new_w_<%= c.code %>" name="w_<%= c.code %>"
+                placeholder="<%= Number(c.weight).toFixed(2) %>"
+                class="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white">
+            </div>
+          <% }) %>
+        </div>
+
+        <div class="flex justify-end">
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-palm-600 hover:bg-palm-700 text-white font-bold text-xs shadow transition">
+            <i class="fas fa-plus mr-1.5"></i> Simpan Skenario Baru
+          </button>
+        </div>
+      </form>
+    </div>
+  <% } %>
+
+  <!-- SECTION 3: BANDINGKAN SEMUA SKENARIO PADA SATU INPUT KONDISI -->
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div class="p-5 border-b border-slate-100 bg-slate-50/50">
+      <h2 class="font-bold text-slate-800 text-base flex items-center">
+        <i class="fas fa-balance-scale-right text-palm-600 mr-2"></i> Bandingkan Semua Skenario (Uji Sensitivitas)
+      </h2>
+      <p class="text-xs text-slate-500 mt-0.5">
+        Pilih satu kondisi bibit & media tanam lalu jalankan seluruh skenario bobot untuk melihat pemenang dan perubahan peringkat.
+      </p>
+    </div>
+
+    <div class="p-5 space-y-5">
+      <form action="/skenario" method="GET" class="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs items-end bg-slate-50 p-4 rounded-xl border border-slate-200">
+        <div>
+          <label for="cmp_leaf" class="block font-semibold text-slate-700 mb-1">C1 Kondisi Daun</label>
+          <select id="cmp_leaf" name="leaf_condition" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            <% options.leaves.forEach(opt => { %>
+              <option value="<%= opt.subcriteria_code %>" <%= compareInput.leaf_condition === opt.subcriteria_code ? 'selected' : '' %>>
+                <%= opt.subcriteria_name %>
+              </option>
+            <% }) %>
+          </select>
+        </div>
+
+        <div>
+          <label for="cmp_phase" class="block font-semibold text-slate-700 mb-1">C2 Fase Bibit</label>
+          <select id="cmp_phase" name="growth_phase" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            <% options.phases.forEach(opt => { %>
+              <option value="<%= opt.subcriteria_code %>" <%= compareInput.growth_phase === opt.subcriteria_code ? 'selected' : '' %>>
+                <%= opt.subcriteria_name %>
+              </option>
+            <% }) %>
+          </select>
+        </div>
+
+        <div>
+          <label for="cmp_ph" class="block font-semibold text-slate-700 mb-1">C3 pH Media</label>
+          <select id="cmp_ph" name="media_ph" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            <% options.phs.forEach(opt => { %>
+              <option value="<%= opt.subcriteria_code %>" <%= compareInput.media_ph === opt.subcriteria_code ? 'selected' : '' %>>
+                <%= opt.subcriteria_name %>
+              </option>
+            <% }) %>
+          </select>
+        </div>
+
+        <div>
+          <label for="cmp_moisture" class="block font-semibold text-slate-700 mb-1">C4 Kelembapan</label>
+          <select id="cmp_moisture" name="media_moisture" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            <% options.moistures.forEach(opt => { %>
+              <option value="<%= opt.subcriteria_code %>" <%= compareInput.media_moisture === opt.subcriteria_code ? 'selected' : '' %>>
+                <%= opt.subcriteria_name %>
+              </option>
+            <% }) %>
+          </select>
+        </div>
+
+        <div>
+          <button type="submit" class="w-full px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition">
+            <i class="fas fa-sync-alt mr-1.5"></i> Bandingkan Skenario
+          </button>
+        </div>
+      </form>
+
+      <% if (comparison && comparison.blockedByTiming) { %>
+        <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs">
+          <strong>Status Waktu: <%= comparison.timing.title %>.</strong>
+          Sesuai aturan kelayakan waktu, pada kondisi media terlalu basah perhitungan SAW tidak dijalankan sehingga perbandingan skenario ditangguhkan.
+        </div>
+      <% } else if (comparison && comparison.results) { %>
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="min-w-full divide-y divide-slate-200 text-xs">
+            <thead class="bg-slate-50 text-slate-700 font-semibold">
+              <tr>
+                <th class="px-4 py-3 text-left">Skenario</th>
+                <th class="px-3 py-3 text-center">Bobot (C1/C2/C3/C4)</th>
+                <th class="px-4 py-3 text-left">Pemenang (Rank 1)</th>
+                <th class="px-3 py-3 text-center">Skor Top 1</th>
+                <th class="px-4 py-3 text-left">Urutan Rank & Perubahan vs Dasar</th>
+                <th class="px-3 py-3 text-center">Status Perubahan</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 bg-white">
+              <% comparison.results.forEach(resItem => { %>
+                <tr class="hover:bg-slate-50/70">
+                  <td class="px-4 py-3">
+                    <div class="font-bold text-slate-900"><%= resItem.scenario.name %></div>
+                    <div class="text-[11px] font-mono text-slate-400"><%= resItem.scenario.code %></div>
+                  </td>
+                  <td class="px-3 py-3 text-center font-mono text-slate-700">
+                    <%= ['C1','C2','C3','C4'].map(c => Number(resItem.scenario.weights[c] ?? 0).toFixed(2)).join(' / ') %>
+                  </td>
+                  <td class="px-4 py-3">
+                    <span class="font-mono font-bold text-palm-700 mr-1"><%= resItem.winner.fertilizerCode %></span>
+                    <span class="font-bold text-slate-900"><%= resItem.winner.fertilizerName %></span>
+                    <% if (resItem.saw.isEquivalent) { %>
+                      <span class="ml-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">Setara</span>
+                    <% } %>
+                    <% if (resItem.saw.hasTie) { %>
+                      <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Tie</span>
+                    <% } %>
+                  </td>
+                  <td class="px-3 py-3 text-center font-mono font-bold text-palm-800">
+                    <%= resItem.winner.score.toFixed(4) %>
+                  </td>
+                  <td class="px-4 py-3">
+                    <div class="flex flex-wrap gap-1.5">
+                      <% resItem.ranking.forEach(r => { %>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-mono <%= r.rankDelta > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : (r.rankDelta < 0 ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-700') %>">
+                          #<%= r.rank %> <%= r.fertilizerCode %> (<%= r.score.toFixed(3) %>)
+                          <% if (r.rankDelta > 0) { %> ↑<%= r.rankDelta %><% } else if (r.rankDelta < 0) { %> ↓<%= Math.abs(r.rankDelta) %><% } %>
+                        </span>
+                      <% }) %>
+                    </div>
+                  </td>
+                  <td class="px-3 py-3 text-center">
+                    <% if (resItem.scenario.is_default) { %>
+                      <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">Acuan Dasar</span>
+                    <% } else if (resItem.winnerChanged) { %>
+                      <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[11px]">
+                        Pemenang Berubah (&rarr; <%= resItem.winner.fertilizerCode %>)
+                      </span>
+                    <% } else { %>
+                      <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[11px]">
+                        Pemenang Tetap (<%= resItem.winner.fertilizerCode %>)
+                      </span>
+                    <% } %>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </div>
+  </div>
+
+</div>
+
+<%- include('../layouts/footer') %>
