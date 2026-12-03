@@ -1,3 +1,6 @@
+process.env.DB_PATH = ':memory:';
+process.env.NODE_ENV = 'test';
+
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -5,23 +8,30 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 const db = require('../src/config/database');
+const { seedDatabase } = require('../src/config/seed');
+seedDatabase(true);
+
 const SawService = require('../src/services/sawService');
 const DosageService = require('../src/services/dosageService');
-const { hashPassword } = require('../src/utils/authUtil');
+const ScenarioService = require('../src/services/scenarioService');
+const AuditService = require('../src/services/auditService');
+const { VERSI_MESIN } = require('../src/services/saw');
 
-const ARTIFACT_DIR = process.env.ARTIFACT_DIR || 'C:\\Users\\Maulana\\.gemini\\antigravity\\brain\\790e8540-1fc0-4456-8f41-c7acfbad2ace';
 const PROJECT_SS_DIR = path.join(__dirname, '..', 'screenshots');
+const ARTIFACT_DIR = process.env.ARTIFACT_DIR || '';
 
 if (!fs.existsSync(PROJECT_SS_DIR)) {
   fs.mkdirSync(PROJECT_SS_DIR, { recursive: true });
 }
-if (!fs.existsSync(ARTIFACT_DIR)) {
+if (ARTIFACT_DIR && !fs.existsSync(ARTIFACT_DIR)) {
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
 }
 
-// 1. Reset dan populate 6 skenario demo standar
-console.log('Menyiapkan data skenario demo di basis data...');
+// 1. Reset dan isi ulang 6 skenario demo terstruktur lengkap dengan snapshot & metadata P14
+console.log('Menyiapkan data skenario demo di basis data :memory: ...');
 db.prepare('DELETE FROM recommendations').run();
+
+const defaultScenario = ScenarioService.getDefaultScenario();
 
 const demoScenarios = [
   {
@@ -81,14 +91,14 @@ const insertStmt = db.prepare(`
     top_fertilizer_code, top_fertilizer_name, top_score, is_equivalent,
     second_fertilizer_code, second_fertilizer_name, second_score,
     dosage_level, dosage_amount, application_method, agronomic_notes,
-    calculation_json
+    calculation_json, engine_version, run_by, scenario_id, scenario_name
   ) VALUES (
     @batch_code, @variety, @leaf_condition, @growth_phase, @media_ph, @media_moisture,
     @timing_status, @timing_title, @timing_note,
     @top_fertilizer_code, @top_fertilizer_name, @top_score, @is_equivalent,
     @second_fertilizer_code, @second_fertilizer_name, @second_score,
     @dosage_level, @dosage_amount, @application_method, @agronomic_notes,
-    @calculation_json
+    @calculation_json, @engine_version, @run_by, @scenario_id, @scenario_name
   )
 `);
 
@@ -99,16 +109,24 @@ for (const sc of demoScenarios) {
   let sawResult = null;
   let topRank = null;
   let secondRank = null;
-  let dosage = null;
+  let dosage = {
+    level: 'Tidak diaplikasikan',
+    amount: '-',
+    method: timing.actionGuidance,
+    agronomicNotes: timing.description
+  };
   let dosageSecond = null;
 
   if (timing.allowRanking) {
-    sawResult = SawService.calculate({
-      leafCondition: sc.leaf_condition,
-      growthPhase: sc.growth_phase,
-      mediaPh: sc.media_ph,
-      mediaMoisture: sc.media_moisture
-    });
+    sawResult = SawService.calculate(
+      {
+        leafCondition: sc.leaf_condition,
+        growthPhase: sc.growth_phase,
+        mediaPh: sc.media_ph,
+        mediaMoisture: sc.media_moisture
+      },
+      defaultScenario ? { weightsOverride: defaultScenario.weights } : {}
+    );
 
     topRank = sawResult.ranking[0];
     secondRank = sawResult.ranking[1] || null;
@@ -132,12 +150,34 @@ for (const sc of demoScenarios) {
     }
   }
 
-  const calcJson = JSON.stringify({
+  const calculatedAt = new Date().toISOString();
+  const calcPayload = {
+    input: { ...sc },
+    metadata: {
+      engine_version: VERSI_MESIN,
+      run_by: 'admin',
+      scenario_id: defaultScenario ? defaultScenario.id : null,
+      scenario_name: defaultScenario ? defaultScenario.name : 'Bobot Dasar',
+      calculated_at: calculatedAt
+    },
+    engine_version: VERSI_MESIN,
+    run_by: 'admin',
+    scenario_id: defaultScenario ? defaultScenario.id : null,
+    scenario_name: defaultScenario ? defaultScenario.name : 'Bobot Dasar',
+    weights_used: sawResult ? sawResult.weights : (defaultScenario ? defaultScenario.weights : {}),
+    values_x: sawResult ? sawResult.values : null,
+    references: sawResult ? sawResult.references : null,
+    normalized_r: sawResult ? sawResult.normalized : null,
+    contributions_c: sawResult ? sawResult.contributions : null,
+    scores_v: sawResult ? sawResult.scores : null,
+    ranking: sawResult ? sawResult.ranking : null,
+    warnings: sawResult ? sawResult.warnings : [],
     timing,
     saw: sawResult,
     dosage,
-    dosageSecond
-  });
+    dosageSecond,
+    calculatedAt
+  };
 
   const res = insertStmt.run({
     batch_code: sc.batch_code,
@@ -148,7 +188,7 @@ for (const sc of demoScenarios) {
     media_moisture: sc.media_moisture,
     timing_status: timing.status,
     timing_title: timing.title,
-    timing_note: timing.actionGuidance,
+    timing_note: timing.summary + ' ' + timing.actionGuidance,
     top_fertilizer_code: topRank ? topRank.fertilizerCode : null,
     top_fertilizer_name: topRank ? topRank.fertilizerName : 'Tidak ditentukan (Pemupukan Ditunda)',
     top_score: topRank ? topRank.score : null,
@@ -156,38 +196,50 @@ for (const sc of demoScenarios) {
     second_fertilizer_code: secondRank ? secondRank.fertilizerCode : null,
     second_fertilizer_name: secondRank ? secondRank.fertilizerName : null,
     second_score: secondRank ? secondRank.score : null,
-    dosage_level: dosage ? dosage.level : null,
-    dosage_amount: dosage ? dosage.amount : null,
-    application_method: dosage ? dosage.method : null,
-    agronomic_notes: dosage ? dosage.agronomicNotes : timing.actionGuidance,
-    calculation_json: calcJson
+    dosage_level: dosage.level,
+    dosage_amount: dosage.amount,
+    application_method: dosage.method,
+    agronomic_notes: dosage.agronomicNotes,
+    calculation_json: JSON.stringify(calcPayload),
+    engine_version: VERSI_MESIN,
+    run_by: 'admin',
+    scenario_id: defaultScenario ? defaultScenario.id : null,
+    scenario_name: defaultScenario ? defaultScenario.name : 'Bobot Dasar'
+  });
+
+  AuditService.log({
+    username: 'admin',
+    role: 'admin',
+    action: 'BUAT_RUN',
+    targetType: 'recommendation',
+    targetId: String(res.lastInsertRowid),
+    status: 'BERHASIL',
+    detail: `Run demo #${sc.batch_code} (${timing.status}) dengan skenario '${calcPayload.scenario_name}'.`
   });
 
   insertedIds.push(res.lastInsertRowid);
   console.log(`  ✓ Tersimpan: ID ${res.lastInsertRowid} (${sc.batch_code} - ${timing.status})`);
 }
 
-// 2. Start Express app
+// 2. Start Express app on ephemeral localhost port
 const app = require('../src/app');
-const PORT = 3005;
 const CDP_PORT = 9225;
 
-const server = app.listen(PORT, async () => {
+const server = app.listen(0, '127.0.0.1', async () => {
+  const PORT = server.address().port;
   console.log(`\nExpress app running on http://127.0.0.1:${PORT}`);
 
   // Simulasikan login admin untuk mendapatkan cookie session
   let adminCookie = '';
   await new Promise(resolve => {
-    // 1. Dapatkan CSRF token dari GET /login
     const req1 = http.request(`http://127.0.0.1:${PORT}/login`, res1 => {
       let body = '';
       const setCookie = res1.headers['set-cookie'] ? res1.headers['set-cookie'][0].split(';')[0] : '';
-      res1.on('data', c => body += c);
+      res1.on('data', c => { body += c; });
       res1.on('end', () => {
         const csrfMatch = body.match(/name="_csrf"\s+value="([a-f0-9]+)"/);
         const csrfToken = csrfMatch ? csrfMatch[1] : '';
 
-        // 2. POST /login dengan username admin dan password admin123
         const postData = new URLSearchParams({
           _csrf: csrfToken,
           username: 'admin',
@@ -199,7 +251,7 @@ const server = app.listen(PORT, async () => {
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Content-Length': Buffer.byteLength(postData),
-            'Cookie': setCookie
+            Cookie: setCookie
           }
         }, res2 => {
           if (res2.headers['set-cookie']) {
@@ -207,7 +259,7 @@ const server = app.listen(PORT, async () => {
           } else {
             adminCookie = setCookie;
           }
-          console.log('✓ Admin login berhasil untuk capture halaman pengaturan (Cookie:', adminCookie.split('=')[0], ')');
+          console.log('✓ Admin login berhasil untuk capture halaman terproteksi');
           resolve();
         });
         req2.write(postData);
@@ -231,11 +283,9 @@ const server = app.listen(PORT, async () => {
 
   await new Promise(r => setTimeout(r, 2000));
 
-  // Helper untuk membuka tab dan mengambil screenshot via CDP
   async function captureCDP(url, filename, options = {}) {
     console.log(`\nMenangkap screenshot: ${filename} dari ${url}...`);
 
-    // 1. Buat target tab baru menggunakan PUT /json/new
     const targetInfo = await new Promise((resolve, reject) => {
       const req = http.request({
         hostname: '127.0.0.1',
@@ -244,16 +294,14 @@ const server = app.listen(PORT, async () => {
         method: 'PUT'
       }, res => {
         let data = '';
-        res.on('data', c => data += c);
+        res.on('data', c => { data += c; });
         res.on('end', () => resolve(JSON.parse(data)));
       });
       req.on('error', reject);
       req.end();
     });
 
-    const wsUrl = targetInfo.webSocketDebuggerUrl;
-    const ws = new WebSocket(wsUrl);
-
+    const ws = new WebSocket(targetInfo.webSocketDebuggerUrl);
     let msgId = 1;
     function sendCommand(method, params = {}) {
       return new Promise((resolve, reject) => {
@@ -273,147 +321,82 @@ const server = app.listen(PORT, async () => {
     }
 
     await new Promise(resolve => ws.addEventListener('open', resolve));
-
-    // Enable Network & Page
     await sendCommand('Network.enable');
     await sendCommand('Page.enable');
 
-    // Set cookie jika halaman membutuhkan admin
     if (options.cookie) {
-      const parts = options.cookie.split('=');
+      const pair = options.cookie.split('=');
       await sendCommand('Network.setCookie', {
-        name: parts[0],
-        value: parts[1],
+        name: pair[0],
+        value: pair.slice(1).join('='),
         domain: '127.0.0.1',
         path: '/'
       });
     }
 
-    // Set viewport
-    const width = options.width || 1400;
-    const height = options.height || 900;
     await sendCommand('Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: 1.5, // 1.5x retina-like high-dpi
+      width: options.width || 1400,
+      height: options.height || 900,
+      deviceScaleFactor: 1.5,
       mobile: false
     });
 
-    // Navigate
     await sendCommand('Page.navigate', { url });
-
-    // Tunggu event load dan delay untuk rendering CSS / Chart.js
     await new Promise(r => setTimeout(r, options.delay || 1500));
 
-    // Capture screenshot
     const shot = await sendCommand('Page.captureScreenshot', {
       format: 'png',
       captureBeyondViewport: options.fullPage || false
     });
 
     const buffer = Buffer.from(shot.data, 'base64');
-
-    // Simpan ke direktori proyek
     const projectPath = path.join(PROJECT_SS_DIR, filename);
     fs.writeFileSync(projectPath, buffer);
-
-    // Simpan ke direktori artifacts agar bisa langsung di-embed dan dilihat
-    const artifactPath = path.join(ARTIFACT_DIR, filename);
-    fs.writeFileSync(artifactPath, buffer);
-
     console.log(`  ✓ Tersimpan di: ${projectPath} (${buffer.length} bytes)`);
-    console.log(`  ✓ Tersimpan di artifact: ${artifactPath}`);
 
-    // Tutup tab target
+    if (ARTIFACT_DIR) {
+      const artifactPath = path.join(ARTIFACT_DIR, filename);
+      fs.writeFileSync(artifactPath, buffer);
+    }
+
     await sendCommand('Page.close');
     ws.close();
 
-    // Hapus target di chrome
     await new Promise(resolve => {
       http.get(`http://127.0.0.1:${CDP_PORT}/json/close/${targetInfo.id}`, () => resolve());
     });
   }
 
   try {
-    // A. [SCREENSHOT: dashboard]
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/`,
-      '01_dashboard.png',
-      { delay: 2000, width: 1400, height: 950 }
-    );
-
-    // B. [SCREENSHOT: form input rekomendasi]
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/rekomendasi/baru`,
-      '00_form_input.png',
-      { delay: 1500, width: 1400, height: 1100 }
-    );
-
-    // C. [SCREENSHOT: halaman riwayat dan pengaturan]
-    // 1. Halaman Riwayat
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/riwayat`,
-      '02_halaman_riwayat.png',
-      { delay: 1500, width: 1400, height: 900, cookie: adminCookie }
-    );
-
-    // 2. Halaman Pengaturan (Admin)
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/pengaturan`,
-      '03_halaman_pengaturan.png',
-      { delay: 1500, width: 1400, height: 1000, cookie: adminCookie }
-    );
-
-    // D. [SCREENSHOT: halaman hasil + tabel SAW]
-    // Skenario 1 — Pilihan Setara: Daun menguning merata, main nursery awal -> Urea 0.95 vs NPK 0.93
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[0]}`,
-      '04_hasil_pilihan_setara_saw.png',
-      { delay: 1500, width: 1400, height: 1200, fullPage: true }
-    );
-
-    // E. [SCREENSHOT: hasil TUNDA]
-    // Skenario 2 — Status TUNDA: Kelembapan terlalu basah -> pemupukan ditunda tanpa ranking SAW
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[1]}`,
-      '05_hasil_tunda.png',
-      { delay: 1500, width: 1400, height: 900 }
-    );
-
-    // F. [SCREENSHOT: hasil siram dahulu]
-    // Skenario 3 — SIRAM DAHULU: Kelembapan rendah -> anjuran menyiram media lebih dulu sebelum pupuk
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[2]}`,
-      '06_hasil_siram_dahulu.png',
-      { delay: 1500, width: 1400, height: 950 }
-    );
-
-    // G. [SCREENSHOT: hasil pH asam]
-    // Skenario 4 — Kondisi pH Asam: Dosis diturunkan satu tingkat disertai anjuran pemberian dolomit
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[3]}`,
-      '07_hasil_ph_asam.png',
-      { delay: 1500, width: 1400, height: 1050 }
-    );
-
-    // H. [SCREENSHOT: login]
-    await captureCDP(
-      `http://127.0.0.1:${PORT}/login`,
-      '08_login.png',
-      { delay: 1500, width: 1400, height: 850 }
-    );
+    await captureCDP(`http://127.0.0.1:${PORT}/`, '01_dashboard.png', { delay: 2000, width: 1400, height: 950 });
+    await captureCDP(`http://127.0.0.1:${PORT}/rekomendasi/baru`, '00_form_input.png', { delay: 1500, width: 1400, height: 1100 });
+    await captureCDP(`http://127.0.0.1:${PORT}/riwayat`, '02_halaman_riwayat.png', { delay: 1500, width: 1400, height: 900, cookie: adminCookie });
+    await captureCDP(`http://127.0.0.1:${PORT}/pengaturan`, '03_halaman_pengaturan.png', { delay: 1500, width: 1400, height: 1000, cookie: adminCookie });
+    await captureCDP(`http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[0]}?alt=A1`, '04_hasil_pilihan_setara_saw.png', { delay: 1500, width: 1400, height: 1200, fullPage: true });
+    await captureCDP(`http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[1]}`, '05_hasil_tunda.png', { delay: 1500, width: 1400, height: 900 });
+    await captureCDP(`http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[2]}`, '06_hasil_siram_dahulu.png', { delay: 1500, width: 1400, height: 950 });
+    await captureCDP(`http://127.0.0.1:${PORT}/rekomendasi/hasil/${insertedIds[3]}`, '07_hasil_ph_asam.png', { delay: 1500, width: 1400, height: 1050 });
+    await captureCDP(`http://127.0.0.1:${PORT}/login`, '08_login.png', { delay: 1500, width: 1400, height: 850 });
+    await captureCDP(`http://127.0.0.1:${PORT}/skenario`, '09_skenario.png', { delay: 1500, width: 1400, height: 1100, fullPage: true, cookie: adminCookie });
+    await captureCDP(`http://127.0.0.1:${PORT}/audit`, '10_audit.png', { delay: 1500, width: 1400, height: 950, cookie: adminCookie });
 
     console.log('\n============================================================');
-    console.log('🎉 SELURUH 9 SCREENSHOT BERHASIL DITANGKAP DAN DISIMPAN!');
+    console.log('🎉 SELURUH 11 SCREENSHOT BERHASIL DITANGKAP DAN DISIMPAN!');
     console.log('============================================================\n');
-
   } catch (err) {
     console.error('❌ Gagal saat menangkap screenshot:', err);
+    process.exitCode = 1;
   } finally {
     chrome.kill();
+    try {
+      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
+    } catch (e) {}
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
     server.close(() => {
       console.log('Server ditutup.');
-      process.exit(0);
+      process.exit();
     });
   }
 });

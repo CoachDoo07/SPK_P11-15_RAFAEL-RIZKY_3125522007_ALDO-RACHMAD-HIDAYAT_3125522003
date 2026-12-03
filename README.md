@@ -1,152 +1,155 @@
 # Sistem Pendukung Keputusan Pemilihan Jenis Pupuk Bibit Kelapa Sawit Menggunakan Metode SAW
 
-Aplikasi web Sistem Pendukung Keputusan (SPK) untuk membantu petugas pembibitan (*nursery*) kelapa sawit menentukan jenis pupuk paling tepat, mengevaluasi kelayakan waktu pemupukan, dan menentukan tingkat dosis spesifik berdasarkan kondisi visual bibit serta media tanam.
+Aplikasi web Sistem Pendukung Keputusan (SPK) untuk membantu petugas pembibitan (*nursery*) kelapa sawit menentukan jenis pupuk paling tepat, mengevaluasi kelayakan waktu pemupukan, membandingkan skenario pembobotan, menelusuri audit perhitungan per alternatif, dan menyajikan panduan dosis indikatif berdasarkan kondisi visual bibit serta media tanam.
 
-Proyek ini dikembangkan untuk memenuhi tugas mata kuliah **Sistem Pendukung Keputusan (SPK)**.
+Proyek ini dikembangkan untuk memenuhi tugas mata kuliah **Sistem Pendukung Keputusan (SPK)** (Pertemuan 11–15).
 
 ---
 
-## 👥 Identitas Kelompok Mahasiswa
+## 👥 Identitas Kelompok Mahasiswa *(Pembagian Peran Usulan)*
 
-| No | Nama Lengkap | NRP | Peran |
+| No | Nama Lengkap | NRP | Peran *(Usulan)* |
 |:--:|:---|:---:|:---|
-| 1 | **Rafael Rizky Luga Tanjung** | `3125522007` | Pengembang Sistem & Implementasi SAW |
-| 2 | **Aldo Rachmat Hidayat** | `3125522003` | Analis Agronomi, Basis Data & UI/UX |
+| 1 | **Rafael Rizky Luga Tanjung** | `3125522007` | Mesin SAW Murni, Validasi Domain, & Pengujian |
+| 2 | **Aldo Rachmat Hidayat** | `3125522003` | Basis Data SQLite, Skenario & AuditLog, & Antarmuka UI/UX |
 
 ---
 
-## 🌿 Latar Belakang & Masalah
+## 🌿 Alur Keputusan & Kemampuan Sistem
 
-Pemupukan bibit kelapa sawit di *pre-nursery* maupun *main nursery* seringkali dilakukan secara seragam hanya berdasarkan jadwal kalender atau perkiraan subjektif petugas, tanpa meninjau kondisi riil bibit dan lengas tanah. Pemupukan yang kurang tepat atau berlebihan dapat menghambat laju pertumbuhan bibit (*stunting*) serta memicu keracunan perakaran atau pemborosan biaya operasional.
-
-Sistem ini memecahkan masalah tersebut dengan pendekatan berlapis:
-1. **Pengecekan Kelayakan Waktu (Timing Rule)**: Mencegah risiko pencucian hara (*leaching*) bila tanah terlalu basah dan risiko kerusakan akar (*plasmolisis*) bila tanah kering.
-   - **TUNDA**: Bila tanah terlalu basah, algoritma SAW **tidak dijalankan** dan tabel ranking tidak ditampilkan demi efisiensi dan keamanan tanaman.
-   - **SIRAM DAHULU** / **LAYAK**: Algoritma SAW dijalankan untuk menghasilkan ranking pupuk.
-2. **Pemilihan Pupuk Terbaik dengan Metode SAW (Simple Additive Weighting)**: Menilai 5 alternatif pupuk secara transparan berdasarkan kriteria agronomi (mendukung kriteria *Benefit* $x_{ij} / \max(x_j)$ dan *Cost* $\min(x_j) / x_{ij}$).
-3. **Pengecekan Pilihan Setara (Tie-Breaking)**: Mengidentifikasi jika peringkat 1 dan 2 memiliki selisih nilai $< \text{EQUIVALENCE\_THRESHOLD}$ (default 0.05, dapat dikonfigurasi via env). Jika setara, sistem menghitung dan menyajikan panduan dosis lengkap untuk **kedua pupuk**, memberikan fleksibilitas substitusi sesuai stok gudang.
-4. **Penentuan Dosis & Cara Aplikasi Berdasarkan Fase & pH Media**: Memberikan takaran gram/bibit, interval pemupukan, serta penyesuaian dosis otomatis jika pH media tanam bersifat asam atau basa.
+Sistem menyelesaikan keputusan pemupukan bibit dengan pendekatan berlapis:
+1. **Pengecekan Kelayakan Waktu (*Timing Rule*)**:
+   - **TUNDA**: Bila media terlalu basah (`terlalu_basah`), algoritma SAW **tidak dijalankan** dan tabel peringkat tidak ditampilkan untuk mencegah pencucian hara (*leaching*).
+   - **SIRAM DAHULU** / **LAYAK**: Algoritma SAW dijalankan penuh untuk membentuk peringkat pupuk.
+2. **Mesin SAW Murni Terisolasi (`src/services/saw/`, `VERSI_MESIN = 1.0.0`)**:
+   - Mendukung kriteria *Benefit* ($x_{ij} / \max_k x_{kj}$) dan *Cost* ($\min_k x_{kj} / x_{ij}$) secara terpisah dengan presisi penuh IEEE-754 (pembulatan 4 desimal hanya pada tampilan EJS).
+   - Menegakkan validasi domain `V01–V08` (toleransi jumlah bobot `WEIGHT_TOLERANCE = 1e-6`, penolakan bobot negatif, arah valid, kode unik, deteksi pasangan sel kosong spesifik, rentang nilai terhingga `1–5`, pencegah bagi nol `cost > 0`, minimal 2 alternatif, dan snapshot imutabel per run).
+   - Menetapkan aturan *tie* (`TIE_TOLERANCE = 1e-9`) memakai peringkat kompetisi (`1, 2, 2, 4` + peringatan *"Skor sama"*) secara terpisah dari aturan **Pilihan Setara** (`|V1 - V2| < EQUIVALENCE_THRESHOLD`, default `0.05` pada presisi penuh).
+3. **Skenario Bobot & Penelusuran Audit (`/skenario`, `/audit`, & `?alt=`)**:
+   - Menyediakan skenario *Bobot Dasar* (`SCN-DASAR`: `35/25/20/20`) dan 4 skenario sensitivitas (`SCN-C1..C4`), pembuat/penyalin/editor bobot skenario (admin), serta simulasi perbandingan semua skenario secara bersamaan tanpa mengubah riwayat run lama.
+   - Halaman hasil memuat **Jejak Audit & Metadata Eksekusi Run** (`?alt=A1..A5`) untuk merekonstruksi nilai awal `x`, referensi `min/max`, normalisasi `r`, bobot `w`, kontribusi `c = r × w`, skor presisi penuh, versi mesin, pelaku, skenario, dan waktu proses.
+   - Riwayat memakai **soft delete** (`deleted_at`, `deleted_by`) agar bukti run historis tidak hilang secara fisik di basis data SQLite.
+4. **Panduan Dosis & Penyesuaian pH (`DosageService`)**:
+   - Memberikan takaran indikatif per bibit, interval aplikasi, dan penyesuaian dosis ke batas bawah bila pH media `asam` khusus pupuk bereaksi masam (`Urea`).
 
 ---
 
-## ⚠️ Batasan Akademik & Kejujuran Ilmiah (Academic Disclaimer)
+## ⚠️ Batasan Akademik & Ruang Lingkup Sistem
 
-Sebagai transparansi ilmiah dan integritas akademik:
-1. **Status Bobot & Matriks Kecocokan**:
-   - Bobot kriteria ($C_1 = 0.35, C_2 = 0.25, C_3 = 0.20, C_4 = 0.20$) dan nilai matriks kecocokan (skala 1–5) pada sistem ini berstatus **default rancangan awal (belum tervalidasi literatur/petugas pembibitan)**.
-   - Nilai-nilai ini dirancang sebagai instrumen simulasi awal SPK dan dapat disesuaikan sewaktu-waktu oleh pengelola/ahli perkebunan melalui halaman **Pengaturan**.
-2. **Batasan Penggunaan Literatur Kasno & Anggria (2016)**:
-   - Rujukan publikasi *Kasno & Anggria (2016)* dalam sistem ini **hanya digunakan untuk mendukung dua klaim spesifik**:
-     1. Pupuk NPK majemuk memberikan respons pertumbuhan bibit kelapa sawit yang lebih baik dibandingkan pupuk tunggal.
-     2. Dosis optimum pupuk NPK majemuk (formula 11-7-12) adalah sekitar **5 - 6 gram/pohon** untuk bibit *main nursery* awal (umur 3 bulan).
-   - Rule ini ditandai dengan flag sistem `verified: true`.
-3. **Status Takaran Dosis Lainnya**:
-   - Takaran dosis selain NPK main nursery awal (seperti dosis pre-nursery, main nursery lanjut, Urea, SP-36, KCl, POC, serta interval aplikasi) berstatus **angka indikatif rancangan awal (`verified: false`)**. Seluruhnya wajib diverifikasi dan dikalibrasi lebih lanjut dengan SOP perkebunan setempat sebelum diterapkan di lapangan.
-4. **Koreksi Agronomi Pupuk**:
-   - Sifat pengasaman tanah pada media asam diatribusikan secara tepat pada pupuk **Urea**, sedangkan klaim pengasaman tanah tidak dilekatkan pada SP-36.
-   - Takaran larutan pre-nursery telah diselaraskan secara matematis: NPK konsentrasi 0.2% (2 g/L air) setara 0.2 - 0.3 g NPK/bibit pada volume siraman 100-150 ml; larutan Urea konsentrasi 0.1% - 0.2% setara ~0.2 g Urea/bibit untuk melindungi perakaran bibit muda baby polybag.
+Sebagai kejujuran ilmiah, pengguna dan penguji wajib memperhatikan batasan eksplisit berikut:
+1. **Data Simulasi & Kalibrasi**: Bobot default ($C_1 = 0.35, C_2 = 0.25, C_3 = 0.20, C_4 = 0.20$), 4 skenario sensitivitas awal, dan `65` sel matriks kecocokan skala `1–5` merupakan **data simulasi rancangan awal yang belum tervalidasi literatur maupun uji lapangan perkebunan**.
+2. **Sifat Dosis Indikatif & Flag `verified`**:
+   - Rujukan *Kasno & Anggria (2016)* hanya memverifikasi klaim bahwa **NPK Majemuk (11-7-12)** dengan dosis **5–6 gram/pohon** merupakan dosis optimum pembibitan pada **Main Nursery Awal** kondisi **pH Optimal** (`verified: true`; dengan catatan diskrepansi definisi umur sistem 4–7 bulan vs riset umur 3 bulan).
+   - Seluruh aturan dosis selain kondisi di atas (Pre-Nursery, Main Nursery Lanjut, Urea, SP-36, KCl, POC, dan dosis pH asam) berstatus **angka indikatif rancangan awal (`verified: false`)** dan wajib dikalibrasi terhadap SOP kebun sebelum aplikasi nyata.
+3. **Satu Metode Keputusan**: Sistem hanya mengimplementasikan **satu metode SPK (SAW)**.
+4. **Fitur di Luar Lingkup (Belum Tersedia)**: Belum tersedia metode kedua pembanding (seperti AHP/TOPSIS), integrasi sensor IoT atau sistem eksternal, notifikasi otomatis, alur persetujuan berjenjang, maupun rekomendasi berbasis AI.
 
 ---
 
 ## 🛠️ Tech Stack & Keamanan
 
-- **Runtime & Backend**: Node.js (>= 22.5.0) + Express.js 5
-- **Database**: SQLite3 via native Node.js `node:sqlite` (DatabaseSync, tanpa dependensi kompilasi C++)
-- **Template Engine**: EJS (Embedded JavaScript Templates)
-- **Styling & UI**: Tailwind CSS (CDN) + FontAwesome 6 (CDN) + Inter Google Font
-- **Visualisasi & Grafik**: Chart.js (CDN)
-- **Keamanan**:
-  - **Hashing Password**: Menggunakan `crypto.scrypt` bawaan Node.js dengan salt acak 16-byte dan verifikasi `crypto.timingSafeEqual` untuk mencegah *timing attacks*.
-  - **Proteksi CSRF**: Token acak berbasis sesi (`_csrf`) pada setiap form manipulasi data POST dan verifikasi middleware ketat.
-  - **Mitigasi Stored XSS**: Output JSON pada tag `<script>` diproteksi menggunakan sanitizer `safeJson()` yang mereplace karakter `<, >, &, \u2028, \u2029`.
-  - **Mitigasi CSV Formula Injection**: Penyanitasian sel CSV yang diawali karakter `=`, `+`, `-`, `@`, atau `\t` dengan tanda petik tunggal (`'`).
-  - **Otentikasi & Sesi**: Sesi diamankan dengan flag cookie `httpOnly`, `sameSite: 'lax'`, dan regenerasi ID sesi saat login. Route penghapusan riwayat diproteksi khusus admin (`requireAdmin`).
-    > ⚠️ **Peringatan Keamanan Produksi**: Penyimpanan sesi bawaan (`MemoryStore`) pada `express-session` tidak dirancang untuk lingkungan *production* karena berpotensi mengalami kebocoran memori (*memory leak*) dan tidak mendukung replikasi *multi-instance*. Pada lingkungan *production*, sangat disarankan menggunakan session store eksternal seperti Redis (`connect-redis`) atau SQLite terpisah (`connect-sqlite3`).
+- **Runtime & Backend**: Node.js (`>= 22.5.0`) + Express.js `5`
+- **Database**: SQLite via native `node:sqlite` (`DatabaseSync`) dengan skema migrasi non-destruktif (`ensureColumnExists`)
+- **Template Engine & UI**: EJS + Tailwind CSS (CDN) + FontAwesome 6 (CDN) + Chart.js (CDN)
+- **Keamanan & RBAC**:
+  - **Otorisasi Dua Peran**: `admin` (mutasi & audit) vs `viewer` / anonim (baca-saja; percobaan mutasi atau akses `/audit` oleh `viewer` dibalas `HTTP 403` dan dicatat ke `audit_logs`).
+  - **Hashing Password**: `crypto.scrypt` + random salt + `crypto.timingSafeEqual`.
+  - **Proteksi CSRF, XSS, & CSV**: Token `_csrf` berbasis sesi, helper `safeJson()`, sanitasi sel CSV terhadap formula injection (`=`, `+`, `-`, `@`, `\t`), serta *rate limiter* login (`HTTP 429` pada kegagalan ke-6) & endpoint rekomendasi (`30/menit`).
 
 ---
 
 ## 📁 Struktur Direktori Proyek
 
 ```text
-proyek-nyawit/
-├── package.json               # Konfigurasi dependensi dan scripts npm test/start
-├── server.js                  # Entry point listener server (app.listen)
-├── .env.example               # Contoh konfigurasi environment variable
-├── .gitignore                 # Konfigurasi pengabaian file git (node_modules, db, env)
-├── README.md                  # Dokumentasi lengkap, panduan instalasi, demo & rujukan
+.
+├── package.json                               # Dependensi & skrip npm test / start / seed
+├── server.js                                  # Entry point listener HTTP
+├── .env.example                               # Contoh variabel lingkungan
+├── README.md                                  # Dokumentasi utama proyek
+├── SPK11..SPK15_*.xlsx                        # Workbook eviden P11–P15
 ├── data/
-│   └── spk_sawit.db           # Berkas basis data SQLite3 (dibuat otomatis)
+│   └── spk_sawit.db                           # Basis data SQLite (dibuat otomatis, tidak di-commit)
+├── docs/                                      # Dokumentasi P13–P15 (39–42, panduan, demo, log, naskah)
+│   ├── 39_Kebutuhan_Sistem.md
+│   ├── 40_Kamus_Data.md
+│   ├── 41_Alur_Proses.md
+│   ├── 42_Uji_Desain.md
+│   ├── rancangan_halaman.md
+│   ├── panduan_pengguna.md
+│   ├── skenario_demo.md
+│   ├── sensitivitas_proyek.md
+│   ├── log_cacat.md
+│   ├── log_perubahan.md
+│   └── naskah/                                # Bahan naskah buku (perancangan, implementasi, studi kasus)
+├── scripts/
+│   ├── reference_saw.js                       # Implementasi referensi SAW independen (tanpa impor src/)
+│   ├── build_spk13_xlsx.js                    # Pembangkit workbook P13
+│   ├── build_eviden_xlsx.js                   # Pembangkit workbook P14 (141 baris rumus Excel)
+│   ├── build_spk15_xlsx.js                    # Pembangkit workbook P15 (uji, cacat, evaluasi, kesiapan UAS)
+│   ├── run_p15_sensitivity.js                 # Skrip analisis sensitivitas 6 demo x 5 skenario bobot
+│   ├── capture_screenshots.js                 # Skrip tangkapan layar aplikasi (Headless Chrome CDP)
+│   └── xlsx_helper.js                         # Utilitas format seragam workbook
+├── screenshots/                               # Tangkapan layar halaman aplikasi (`00_`..`10_`)
 ├── src/
-│   ├── app.js                 # Konfigurasi aplikasi Express, middleware, session & router
+│   ├── app.js                                 # Konfigurasi Express 5, CSP, session, router
 │   ├── config/
-│   │   ├── database.js        # Koneksi SQLite (DB_PATH) & pembuatan skema tabel
-│   │   └── seed.js            # Seeder data awal cerdas (tidak menimpa edit admin)
+│   │   ├── database.js                        # Skema 9 tabel SQLite & migrasi non-destruktif
+│   │   └── seed.js                            # Seeder awal (admin, viewer, 65 sel matriks, 5 skenario, 5 run sampel)
 │   ├── controllers/
-│   │   ├── dashboardController.js       # KPI, statistik & ringkasan chart
-│   │   ├── recommendationController.js  # Alur input form & halaman hasil SAW
-│   │   ├── historyController.js         # Pengelolaan arsip & ekspor aman CSV
-│   │   ├── settingsController.js        # Pengaturan bobot & tabel kecocokan
-│   │   └── authController.js            # Login petugas & sesi terproteksi
+│   │   ├── dashboardController.js             # KPI, statistik aktif (deleted_at IS NULL)
+│   │   ├── recommendationController.js        # Input form, resolusi skenario, hasil & jejak audit ?alt=
+│   │   ├── scenarioController.js              # Daftar, buat/salin, ubah bobot, & bandingkan skenario
+│   │   ├── historyController.js               # Filter riwayat aktif, soft delete, & ekspor CSV
+│   │   ├── settingsController.js              # Pengaturan bobot (toleransi 1e-6), matriks, & reset default
+│   │   ├── auditController.js                 # Tampilan log audit sistem (khusus admin)
+│   │   └── authController.js                  # Autentikasi peran admin/viewer & audit login
 │   ├── services/
-│   │   ├── sawService.js      # Logika murni SAW (Matriks, Normalisasi, Skor V)
-│   │   └── dosageService.js   # Konfigurasi DOSAGE_CONFIG & penyesuaian pH media
+│   │   ├── saw/
+│   │   │   ├── constants.js                   # VERSI_MESIN, WEIGHT_TOLERANCE=1e-6, TIE_TOLERANCE=1e-9
+│   │   │   ├── validator.js                   # SawValidationError & aturan domain V01–V07
+│   │   │   ├── engine.js                      # Fungsi murni computeSaw() tanpa akses DB/HTTP
+│   │   │   └── index.js                       # Ekspor modul mesin SAW murni
+│   │   ├── sawService.js                      # Adapter tipis SQLite ke computeSaw()
+│   │   ├── dosageService.js                   # Aturan waktu (TUNDA/SIRAM_DAHULU/LAYAK) & dosis
+│   │   ├── scenarioService.js                 # Manajemen skenario bobot & compareAll()
+│   │   └── auditService.js                    # Pencatatan & pembacaan audit_logs
 │   ├── middleware/
-│   │   └── authMiddleware.js  # CSRF guard, auth check & sanitizer safeJson
+│   │   └── authMiddleware.js                  # requireAdmin, verifyCsrf, safeJson, rate limiter
 │   ├── utils/
-│   │   └── authUtil.js        # Hashing scrypt & verifikasi timingSafeEqual
-│   ├── routes/
-│   │   ├── index.js           # Router agregator
-│   │   ├── recommendationRoutes.js
-│   │   ├── historyRoutes.js
-│   │   ├── settingsRoutes.js
-│   │   └── authRoutes.js
-│   ├── views/
-│   │   ├── layouts/
-│   │   │   ├── header.ejs     # Navigasi & meta CSRF
-│   │   │   ├── footer.ejs     # Footer akademik & informasi tim
-│   │   │   └── alerts.ejs     # Notifikasi flash message
-│   │   ├── dashboard.ejs      # Dashboard statistik & visualisasi aman Chart.js
-│   │   ├── recommendation/
-│   │   │   ├── form.ejs       # Form input kondisi bibit + 6 tombol simulasi
-│   │   │   └── result.ejs     # Hasil rekomendasi, panduan 2 dosis & tabel SAW
-│   │   ├── history/
-│   │   │   └── index.ejs      # Riwayat analisis tersaring & ekspor CSV
-│   │   ├── settings/
-│   │   │   └── index.ejs      # Editor bobot & matriks kecocokan (data-* binding)
-│   │   └── auth/
-│   │       └── login.ejs      # Halaman login petugas nursery / admin
+│   │   └── authUtil.js                        # Hashing crypto.scrypt & timingSafeEqual
+│   ├── routes/                                # index, recommendation, scenario, history, settings, audit, auth
+│   ├── views/                                 # Template EJS (termasuk scenarios/, audit/, dan 403.ejs)
 │   └── public/
-│       ├── css/
-│       │   └── custom.css     # Kustomisasi CSS & print PDF styling
-│       └── js/
-│           └── simulation.js  # Preset skenario demo interaktif
+│       ├── css/custom.css
+│       └── js/simulation.js                   # 6 preset simulasi demo interaktif
 └── test/
-    ├── saw.test.js            # Unit test perhitungan SAW & tie-breaking ketat
-    ├── dosage.test.js         # Unit test aturan dosis, timing rule & pengaruh pH
-    ├── audit.test.js          # Integration test 10 poin audit keamanan & fungsional
-    └── e2e.test.js            # End-to-end HTTP request testing
+    ├── saw.test.js                            # 7 uji integrasi SawService & aturan dosis proyek
+    ├── dosage.test.js                         # 8 uji unit DosageService & flag verified
+    ├── audit.test.js                          # 14 uji audit keamanan, XSS, CSV, & rate limit
+    ├── saw_pure.test.js                       # 6 kelompok uji mesin SAW murni (P12, cost/benefit, tie, V01-V07)
+    ├── reference_crosscheck.test.js           # Cross-check 1.816 skor vs reference_saw.js & aturan proyek
+    ├── scenario_audit.test.js                 # Uji HTTP imutabilitas run, audit ?alt=, RBAC 403, soft delete
+    └── e2e.test.js                            # 10 uji alur HTTP end-to-end utama
 ```
 
 ---
 
 ## ⚡ Panduan Instalasi & Menjalankan Aplikasi
 
-Pastikan di lingkungan komputer Anda telah terinstal **Node.js** (versi >= 22.5.0, karena aplikasi memanfaatkan modul native `node:sqlite`).
+Pastikan **Node.js `>= 22.5.0`** telah terpasang (karena aplikasi memakai modul bawaan `node:sqlite`).
 
-### 1. Masuk ke Direktori Proyek
-```bash
-cd "d:\Proyek nyawit"
-```
+### 1. Masuk ke Direktori Root Proyek
+Buka terminal pada folder root repositori proyek ini (folder yang memuat `package.json`).
 
 ### 2. Konfigurasi Lingkungan (`.env`)
-Salin file `.env.example` menjadi `.env`:
+Salin berkas `.env.example` menjadi `.env`:
 ```bash
 cp .env.example .env
 ```
-Isi konfigurasi pada file `.env`:
+Contoh isi `.env`:
 ```env
 PORT=3000
-SESSION_SECRET=kunci_rahasia_sesi_anda_yang_sangat_panjang_dan_aman_12345
+SESSION_SECRET=ganti_dengan_string_acak_panjang_yang_aman
 DB_PATH=data/spk_sawit.db
 ```
 
@@ -155,87 +158,36 @@ DB_PATH=data/spk_sawit.db
 npm install
 ```
 
-### 4. Jalankan Pengujian Otomatis (Test Suite)
-Jalankan seluruh rangkaian unit test, pengujian dosis, dan pengujian audit:
+### 4. Jalankan Pengujian Otomatis (`npm test`)
 ```bash
 npm test
 ```
-*Output akan memverifikasi 100% kelulusan seluruh tes unit SAW, dosis, persistensi restart, hashing scrypt, mitigasi XSS/CSRF, dan aturan fungsional lainnya.*
+Perintah ini menjalankan seluruh **7 berkas pengujian** (`saw.test.js`, `dosage.test.js`, `audit.test.js`, `saw_pure.test.js`, `reference_crosscheck.test.js`, `scenario_audit.test.js`, `e2e.test.js`) secara terisolasi pada SQLite `:memory:`.
 
-### 5. Jalankan Aplikasi
+### 5. Jalankan Aplikasi Web
 ```bash
 npm start
 ```
-*Atau mode pengembangan:*
-```bash
-npm run dev
-```
-
-### 6. Buka di Peramban Web (Browser)
-Akses alamat:
-👉 **[http://localhost:3000](http://localhost:3000)**
+Akses aplikasi di peramban pada **`http://localhost:3000`**.
 
 ---
 
-## 🔑 Kredensial Akun Demo Admin
+## 🔑 Kredensial Akun Demo
 
-Untuk mengakses pengubahan bobot kriteria, manipulasi nilai matriks kecocokan, dan penghapusan arsip riwayat:
-- **Username**: `admin`
-- **Password**: `admin123`
+| Peran | Username | Password | Kegunaan |
+|---|---|---|---|
+| **Admin / Pengawas** | `admin` | `admin123` | Mengelola bobot, matriks, skenario, soft delete riwayat, & membuka `/audit`. |
+| **Viewer / Auditor** | `viewer` | `viewer123` | Akun mode lihat-saja untuk verifikasi pembatasan akses (`HTTP 403` pada mutasi). |
 
-*(Password tersimpan dalam bentuk hash `crypto.scrypt` ber-salt di basis data SQLite; sistem secara otomatis memigrasikan password plaintext lama menjadi hash saat server pertama kali dijalankan).*
-
----
-
-## 📐 Metode Simple Additive Weighting (SAW)
-
-Metode SAW mengevaluasi tingkat preferensi tiap pupuk secara transparan:
-
-### 1. Kriteria & Bobot Awal (Seluruhnya Kriteria Benefit)
-Total penjumlahan bobot kriteria harus selalu bernilai tepat **1.00 (100%)**:
-
-| Kode | Kriteria | Bobot ($w_j$) | Sifat | Deskripsi Pilihan Masukan |
-|:---:|:---|:---:|:---:|:---|
-| **C1** | **Kondisi Daun** | **0.35** | *Benefit* | Menguning merata / Menguning di tepi atau bercak / Pucat dan kerdil / Normal |
-| **C2** | **Fase Bibit** | **0.25** | *Benefit* | Pre-nursery (1-3 bln) / Main nursery awal (4-7 bln) / Main nursery lanjut (8-12 bln) |
-| **C3** | **pH Media** | **0.20** | *Benefit* | Asam ($< 5.0$) / Optimal ($5.5 - 6.5$) / Basa ($> 6.5$) |
-| **C4** | **Kelembapan Media**| **0.20** | *Benefit* | Rendah (kering) / Optimal (kapasitas lapang) / Terlalu basah (jenuh air) |
-
-> 📌 **Catatan Arsitektur & Data Matriks C4 (Kelembapan Terlalu Basah)**:
-> Pada tabel basis data `suitability_matrix`, terdapat 5 baris data untuk kriteria $C_4$ dengan subkriteria `terlalu_basah`. Data ini sengaja dipertahankan agar struktur data matriks tetap lengkap secara relasional (seluruh pasangan kriteria-subkriteria-alternatif). Namun, baris ini secara fungsional tidak pernah dieksekusi oleh `SawService.calculate()` karena aturan kelayakan waktu (*Timing Rule*) langsung memotong eksekusi dan menetapkan status **TUNDA** sebelum SAW dijalankan demi mencegah pemborosan pupuk akibat pencucian hara (*leaching*).
-
-### 2. Alternatif Pupuk
-
-| Kode | Nama Pupuk | Golongan | Kandungan Utama | Karakteristik Agronomi |
-|:---:|:---|:---|:---|:---|
-| **A1** | **Urea** | Anorganik Tunggal | 46% Nitrogen (N) | Memacu vegetatif, sintesis klorofil cepat (bereaksi masam) |
-| **A2** | **NPK Majemuk** | Anorganik Majemuk | 11-7-12 / 15-15-15 | Formula hara makro seimbang pembibitan sawit |
-| **A3** | **SP-36** | Anorganik Tunggal | 36% Fosfat ($P_2O_5$) | Memacu perakaran primer & sekunder bibit |
-| **A4** | **KCl** | Anorganik Tunggal | 60% Kalium ($K_2O$) | Memperkuat kutikula pelepah & regulasi air |
-| **A5** | **POC** | Organik Hayati | Hara makro-mikro hayati | Aman untuk bulu akar muda, memperbaiki mikroba tanah |
-
-### 3. Rumus Normalisasi & Perankingan
-1. **Normalisasi Matriks (Benefit)**:
-   $$r_{ij} = \frac{x_{ij}}{\max_k(x_{kj})}$$
-2. **Nilai Preferensi / Skor Akhir**:
-   $$V_i = \sum_{j=1}^{m} \left( w_j \times r_{ij} \right)$$
-3. **Aturan Pilihan Setara (Tie-Breaking Rule)**:
-   Jika selisih nilai peringkat 1 ($V_{(1)}$) dan peringkat 2 ($V_{(2)}$) $< 0.05$, keduanya disajikan sebagai **"Pilihan Setara"** lengkap dengan rekomendasi dosis kedua pupuk.
+*(Seluruh password di SQLite tersimpan sebagai hash `crypto.scrypt` ber-salt).*
 
 ---
 
-## 🎯 Panduan Skenario Pengujian untuk Sidang / Demo
+## 🎯 Skenario Demo & Panduan Lengkap
 
-Sistem menyediakan 6 tombol simulasi preset pada halaman [Input Rekomendasi](http://localhost:3000/rekomendasi/baru):
-
-| No | Skenario Uji | Parameter Masukan | Hasil Sistem |
-|:--:|:---|:---|:---|
-| **1** | **Pre-Nursery Sehat** | Daun Normal, Pre-nursery, pH Optimal, Lengas Optimal | **LAYAK**, Peringkat 1: **POC** (Skor 1.000). Dosis rendah aman akar muda bibit. |
-| **2** | **Defisiensi Nitrogen (N)** | Menguning Merata, Main Nursery Awal, pH Optimal, Lengas Optimal | **LAYAK**, Juara: **Urea (0.95)** & **NPK (0.93)**. Terdeteksi **Pilihan Setara** ($\Delta = 0.02$). |
-| **3** | **NPK & SP-36 Bersaing** | Pucat Kerdil, Main Nursery Awal, pH Asam, Lengas Optimal | **LAYAK**, Peringkat 1: **NPK (0.85)**, Peringkat 2: **SP-36 (0.83)**. Terdeteksi **Pilihan Setara** ($\Delta = 0.02$). Dosis diturunkan ke batas bawah karena pH asam. |
-| **4** | **Defisiensi Kalium (K)** | Menguning di Tepi, Main Nursery Lanjut, pH Optimal, Lengas Optimal | **LAYAK**, Peringkat 1: **KCl** (Skor 1.000). Takaran standar lanjut penguat pelepah. |
-| **5** | **Uji Rule Waktu: Hujan Lebat** | Daun Normal, Main Nursery Awal, pH Optimal, **Terlalu Basah** | **TUNDA PEMUPUKAN** (Banner Merah). Perhitungan SAW tidak dijalankan, ranking disembunyikan. |
-| **6** | **Uji Rule Waktu: Tanah Kering** | Menguning Merata, Main Nursery Awal, pH Optimal, **Rendah** | **SIRAM DAHULU** (Banner Kuning). SAW tetap menghitung rekomendasi setelah penyiraman air bersih. |
+- Panduan operasional lengkap: [`docs/panduan_pengguna.md`](file:///D:/Pak%20Hari/SPK_P11-15_RAFAEL%20RIZKY_3125522007_ALDO%20RACHMAD%20HIDAYAT_3125522003/docs/panduan_pengguna.md)
+- Skrip demo resmi 7 langkah tetap & data cadangan: [`docs/skenario_demo.md`](file:///D:/Pak%20Hari/SPK_P11-15_RAFAEL%20RIZKY_3125522007_ALDO%20RACHMAD%20HIDAYAT_3125522003/docs/skenario_demo.md)
+- Hasil uji sensitivitas 6 preset demo × 5 skenario bobot (`SCN-DASAR`, `SCN-C1..C4`): [`docs/sensitivitas_proyek.md`](file:///D:/Pak%20Hari/SPK_P11-15_RAFAEL%20RIZKY_3125522007_ALDO%20RACHMAD%20HIDAYAT_3125522003/docs/sensitivitas_proyek.md)
 
 ---
 
