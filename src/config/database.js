@@ -51,7 +51,6 @@ try {
       try {
         return this._db.exec(`PRAGMA ${sql}`);
       } catch (err) {
-        // Silently continue for pragmas that might not return rowsets
         return null;
       }
     }
@@ -90,13 +89,25 @@ const db = new Database(dbPath);
 if (dbPath !== ':memory:') {
   db.pragma('journal_mode = WAL');
 }
+db.pragma('foreign_keys = ON');
 
 /**
- * Inisialisasi tabel-tabel utama
+ * Helper migrasi kolom non-destruktif (hanya ALTER TABLE ADD COLUMN bila kolom belum ada)
+ */
+function ensureColumnExists(tableName, columnName, columnDefinition) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  const exists = cols.some(c => c.name === columnName);
+  if (!exists) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefinition};`);
+  }
+}
+
+/**
+ * Inisialisasi tabel-tabel utama dan ekstensi P13-P14 secara non-destruktif
  */
 function initDatabase() {
   db.exec(`
-    -- Tabel Pengguna / Admin
+    -- Tabel Pengguna (admin & viewer)
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
@@ -138,7 +149,30 @@ function initDatabase() {
       UNIQUE(criteria_code, subcriteria_code, fertilizer_code)
     );
 
-    -- Tabel Riwayat Rekomendasi
+    -- Tabel Skenario Bobot (P13/P14)
+    CREATE TABLE IF NOT EXISTS scenarios (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT UNIQUE NOT NULL,
+      name TEXT UNIQUE NOT NULL,
+      description TEXT,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT DEFAULT 'system',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Tabel Bobot Kriteria per Skenario (P13/P14)
+    CREATE TABLE IF NOT EXISTS scenario_weights (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scenario_id INTEGER NOT NULL,
+      criteria_code TEXT NOT NULL,
+      weight REAL NOT NULL CHECK(weight >= 0 AND weight <= 1),
+      UNIQUE(scenario_id, criteria_code),
+      FOREIGN KEY (scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE,
+      FOREIGN KEY (criteria_code) REFERENCES criteria(code)
+    );
+
+    -- Tabel Riwayat Rekomendasi / CalculationRun
     CREATE TABLE IF NOT EXISTS recommendations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       batch_code TEXT NOT NULL,
@@ -162,11 +196,31 @@ function initDatabase() {
       application_method TEXT,
       agronomic_notes TEXT,
       calculation_json TEXT,
+      engine_version TEXT DEFAULT '1.0.0',
+      run_by TEXT DEFAULT 'publik',
+      scenario_id INTEGER,
+      scenario_name TEXT DEFAULT 'Bobot Dasar',
+      deleted_at DATETIME,
+      deleted_by TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
     -- Indeks Unik Kode Batch Rekomendasi
     CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendations_batch_code ON recommendations(batch_code);
+
+    -- Tabel Log Audit (P13/P14)
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL,
+      role TEXT DEFAULT 'publik',
+      action TEXT NOT NULL,
+      target_type TEXT,
+      target_id TEXT,
+      status TEXT NOT NULL DEFAULT 'BERHASIL',
+      detail TEXT,
+      ip_address TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
 
     -- Tabel Sequence Persisten
     CREATE TABLE IF NOT EXISTS app_sequences (
@@ -174,6 +228,14 @@ function initDatabase() {
       current_val INTEGER NOT NULL DEFAULT 0
     );
   `);
+
+  // Migrasi kolom non-destruktif untuk database lama yang sudah ada sebelumnya
+  ensureColumnExists('recommendations', 'engine_version', "TEXT DEFAULT '1.0.0'");
+  ensureColumnExists('recommendations', 'run_by', "TEXT DEFAULT 'publik'");
+  ensureColumnExists('recommendations', 'scenario_id', 'INTEGER');
+  ensureColumnExists('recommendations', 'scenario_name', "TEXT DEFAULT 'Bobot Dasar'");
+  ensureColumnExists('recommendations', 'deleted_at', 'DATETIME');
+  ensureColumnExists('recommendations', 'deleted_by', 'TEXT');
 }
 
 initDatabase();

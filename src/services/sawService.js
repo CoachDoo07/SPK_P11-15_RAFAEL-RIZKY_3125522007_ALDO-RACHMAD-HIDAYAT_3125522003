@@ -100,10 +100,12 @@ class SawService {
    * Adapter perhitungan SAW lengkap dari parameter kondisi input pengguna.
    * Seluruh hasil numerik dipertahankan dalam presisi penuh (pembulatan hanya di view EJS).
    * @param {object} inputConditions - { leafCondition, growthPhase, mediaPh, mediaMoisture }
+   * @param {object} [options] - { weightsOverride?: Record<string, number> }
    * @returns {object} hasil perhitungan SAW lengkap (kompatibel dengan controller & view)
    */
-  static calculate(inputConditions) {
+  static calculate(inputConditions, options = {}) {
     const { leafCondition, growthPhase, mediaPh, mediaMoisture } = inputConditions || {};
+    const weightsOverride = options && options.weightsOverride ? options.weightsOverride : null;
 
     const criteriaList = this.getCriteria();
     const fertilizers = this.getFertilizers();
@@ -125,7 +127,9 @@ class SawService {
       code: c.code,
       name: c.name,
       direction: (c.type || '').toLowerCase(),
-      weight: c.weight,
+      weight: weightsOverride && Object.prototype.hasOwnProperty.call(weightsOverride, c.code)
+        ? weightsOverride[c.code]
+        : c.weight,
       unit: 'skala 1-5'
     }));
 

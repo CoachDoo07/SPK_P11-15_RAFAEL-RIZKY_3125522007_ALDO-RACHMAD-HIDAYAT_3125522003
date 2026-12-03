@@ -18,9 +18,13 @@
 
     <!-- Admin Status Badge -->
     <div class="flex items-center space-x-2">
-      <% if (user) { %>
+      <% if (isAdmin) { %>
         <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-palm-100 text-palm-800 font-bold text-xs border border-palm-300">
           <i class="fas fa-unlock mr-1.5 text-palm-600"></i> Mode Admin Aktif (<%= user.name %>)
+        </span>
+      <% } else if (user) { %>
+        <span class="inline-flex items-center px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border border-slate-300">
+          <i class="fas fa-eye mr-1.5 text-slate-500"></i> Mode Lihat-Saja (<%= user.role %>)
         </span>
       <% } else { %>
         <a href="/login" class="inline-flex items-center px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs border border-amber-300 transition">
@@ -61,14 +65,14 @@
               <%= c.name %>
             </label>
             <input type="number" step="any" min="0" max="1" id="w_<%= c.code %>" name="w_<%= c.code %>" 
-              value="<%= Number(c.weight) %>" <%= user ? '' : 'disabled' %> required
+              value="<%= Number(c.weight) %>" <%= isAdmin ? '' : 'disabled' %> required
               class="weight-input w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-palm-500 font-mono font-bold text-sm bg-white">
             <p class="text-[11px] text-slate-400 mt-1 line-clamp-2"><%= c.description %></p>
           </div>
         <% }) %>
       </div>
 
-      <% if (user) { %>
+      <% if (isAdmin) { %>
         <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-100">
           <p id="weight-validation-msg" class="text-xs text-slate-500">
             Pastikan total 4 kriteria berjumlah 1.00 sebelum menyimpan.
@@ -88,7 +92,7 @@
   </div>
 
   <!-- SECTION 2: RESET DEFAULT RANCANGAN AWAL (Point 13) -->
-  <% if (user) { %>
+  <% if (isAdmin) { %>
     <div class="bg-gradient-to-r from-slate-50 to-slate-100 rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
       <div>
         <h4 class="font-bold text-slate-800 text-xs sm:text-sm">Reset ke Nilai Default Rancangan Awal</h4>
@@ -145,7 +149,7 @@
                   <th class="px-4 py-2 text-left w-48">Nama Alternatif Pupuk</th>
                   <th class="px-3 py-2 text-center w-28">Nilai Kecocokan (1-5)</th>
                   <th class="px-4 py-2 text-left">Dasar Pertimbangan Agronomi</th>
-                  <% if (user) { %>
+                  <% if (isAdmin) { %>
                     <th class="px-3 py-2 text-right w-20">Ubah</th>
                   <% } %>
                 </tr>
@@ -167,7 +171,7 @@
                     <td class="px-4 py-2 text-slate-600 text-[11px] leading-relaxed">
                       <%= item.rationale %>
                     </td>
-                    <% if (user) { %>
+                    <% if (isAdmin) { %>
                       <td class="px-3 py-2 text-right">
                         <button type="button" 
                           class="btn-edit-matrix p-1 text-slate-400 hover:text-palm-700 rounded transition" 
@@ -196,7 +200,7 @@
 </div>
 
 <!-- Edit Matrix Modal (for Admin) -->
-<% if (user) { %>
+<% if (isAdmin) { %>
   <div id="edit-matrix-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">

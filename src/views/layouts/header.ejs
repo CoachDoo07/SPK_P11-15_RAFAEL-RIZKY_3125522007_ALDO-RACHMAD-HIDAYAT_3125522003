@@ -109,26 +109,39 @@
           </a>
 
           <a href="/pengaturan" class="px-3 py-2 rounded-lg text-sm font-medium transition <%= currentPath.startsWith('/pengaturan') ? 'bg-palm-700 text-white shadow-inner' : 'text-palm-200 hover:bg-palm-800/80 hover:text-white' %>">
-            <i class="fas fa-sliders-h mr-1.5 opacity-80"></i> Pengaturan Bobot & Matriks
+            <i class="fas fa-sliders-h mr-1.5 opacity-80"></i> Pengaturan
           </a>
+
+          <a href="/skenario" class="px-3 py-2 rounded-lg text-sm font-medium transition <%= currentPath.startsWith('/skenario') ? 'bg-palm-700 text-white shadow-inner' : 'text-palm-200 hover:bg-palm-800/80 hover:text-white' %>">
+            <i class="fas fa-layer-group mr-1.5 opacity-80"></i> Skenario
+          </a>
+
+          <% if (typeof isAdmin !== 'undefined' && isAdmin) { %>
+            <a href="/audit" class="px-3 py-2 rounded-lg text-sm font-medium transition <%= currentPath.startsWith('/audit') ? 'bg-palm-700 text-white shadow-inner' : 'text-palm-200 hover:bg-palm-800/80 hover:text-white' %>">
+              <i class="fas fa-clipboard-check mr-1.5 opacity-80"></i> Audit
+            </a>
+          <% } %>
         </nav>
 
         <!-- Right Side: User & Demo Badge -->
         <div class="hidden sm:flex items-center space-x-3">
           <% if (user) { %>
             <div class="flex items-center space-x-2 bg-palm-800/90 py-1.5 px-3 rounded-lg border border-palm-600/50">
-              <i class="fas fa-user-shield text-palm-300 text-sm"></i>
+              <i class="fas <%= user.role === 'admin' ? 'fa-user-shield text-palm-300' : 'fa-eye text-amber-300' %> text-sm"></i>
               <span class="text-xs font-semibold text-white"><%= user.name %></span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold <%= user.role === 'admin' ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-slate-900' %>">
+                <%= user.role %>
+              </span>
               <form action="/logout" method="POST" class="inline m-0 p-0">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <button type="submit" class="ml-2 text-xs text-red-300 hover:text-red-100 focus:outline-none cursor-pointer" title="Keluar">
+                <button type="submit" class="ml-1 text-xs text-red-300 hover:text-red-100 focus:outline-none cursor-pointer" title="Keluar">
                   <i class="fas fa-sign-out-alt"></i>
                 </button>
               </form>
             </div>
           <% } else { %>
             <a href="/login" class="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium bg-palm-800/80 hover:bg-palm-700 text-palm-200 border border-palm-600/60 transition">
-              <i class="fas fa-lock mr-1.5 text-palm-300"></i> Login Admin
+              <i class="fas fa-lock mr-1.5 text-palm-300"></i> Login
             </a>
           <% } %>
         </div>
@@ -149,6 +162,10 @@
       <a href="/rekomendasi/baru" class="block px-3 py-2 rounded-md text-base font-medium text-white hover:bg-palm-800">Analisis Rekomendasi</a>
       <a href="/riwayat" class="block px-3 py-2 rounded-md text-base font-medium text-white hover:bg-palm-800">Riwayat</a>
       <a href="/pengaturan" class="block px-3 py-2 rounded-md text-base font-medium text-white hover:bg-palm-800">Pengaturan Bobot & Matriks</a>
+      <a href="/skenario" class="block px-3 py-2 rounded-md text-base font-medium text-white hover:bg-palm-800">Skenario Bobot</a>
+      <% if (typeof isAdmin !== 'undefined' && isAdmin) { %>
+        <a href="/audit" class="block px-3 py-2 rounded-md text-base font-medium text-white hover:bg-palm-800">Log Audit</a>
+      <% } %>
       <div class="pt-2 border-t border-palm-800 flex justify-between items-center">
         <% if (user) { %>
           <span class="text-xs text-palm-300"><i class="fas fa-user-shield mr-1"></i><%= user.name %></span>

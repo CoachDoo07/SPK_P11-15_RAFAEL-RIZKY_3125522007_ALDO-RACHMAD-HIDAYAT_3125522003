@@ -2,6 +2,7 @@ const db = require('./database');
 const { hashPassword } = require('../utils/authUtil');
 const SawService = require('../services/sawService');
 const DosageService = require('../services/dosageService');
+const { VERSI_MESIN } = require('../services/saw');
 
 // Data seluruh kombinasi matriks kecocokan default (rancangan awal)
 const DEFAULT_MATRIX_DATA = [
@@ -136,17 +137,20 @@ function resetMatrixToDefault() {
 function seedDatabase(forceReset = false) {
   if (forceReset) {
     db.exec(`
-      DELETE FROM users;
-      DELETE FROM criteria;
-      DELETE FROM fertilizers;
-      DELETE FROM suitability_matrix;
+      DELETE FROM audit_logs;
+      DELETE FROM scenario_weights;
       DELETE FROM recommendations;
+      DELETE FROM scenarios;
+      DELETE FROM users;
+      DELETE FROM suitability_matrix;
+      DELETE FROM fertilizers;
+      DELETE FROM criteria;
     `);
   }
 
-  // 1. Seed Pengguna Admin dengan crypto.scrypt hash (Point 11)
-  const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
-  if (userCount === 0) {
+  // 1. Seed Pengguna Admin & Viewer dengan crypto.scrypt hash (Point 11 & P13/P14 RBAC)
+  const adminExists = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
+  if (!adminExists) {
     let adminPw = 'admin123';
     if (process.env.NODE_ENV === 'production') {
       if (process.env.ADMIN_PASSWORD) {
@@ -167,15 +171,36 @@ function seedDatabase(forceReset = false) {
     } else {
       console.log('✓ Admin user seeded untuk production.');
     }
-  } else {
-    // Migrasi otomatis jika masih ada user dengan password plaintext (Point 11)
-    const existingUsers = db.prepare('SELECT id, password FROM users').all();
-    const updatePw = db.prepare('UPDATE users SET password = ? WHERE id = ?');
-    for (const u of existingUsers) {
-      if (!u.password.includes(':')) {
-        updatePw.run(hashPassword(u.password), u.id);
-        console.log(`✓ Password user ID ${u.id} berhasil dimigrasikan ke crypto.scrypt hash.`);
+  }
+
+  const viewerExists = db.prepare("SELECT id FROM users WHERE username = 'viewer'").get();
+  if (!viewerExists) {
+    let viewerPw = 'viewer123';
+    if (process.env.NODE_ENV === 'production') {
+      if (process.env.VIEWER_PASSWORD) {
+        viewerPw = process.env.VIEWER_PASSWORD;
+      } else {
+        const crypto = require('crypto');
+        viewerPw = crypto.randomBytes(12).toString('hex');
+        console.log(`[KEAMANAN] Password akun viewer di-generate secara acak untuk mode production: ${viewerPw}`);
       }
+    }
+    db.prepare(`
+      INSERT INTO users (username, password, name, role)
+      VALUES (?, ?, ?, ?)
+    `).run('viewer', hashPassword(viewerPw), 'Auditor / Pengamat (Lihat-Saja)', 'viewer');
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('✓ Viewer user seeded dengan hash crypto.scrypt (viewer / viewer123)');
+    }
+  }
+
+  // Migrasi otomatis jika masih ada user dengan password plaintext (Point 11)
+  const existingUsers = db.prepare('SELECT id, password FROM users').all();
+  const updatePw = db.prepare('UPDATE users SET password = ? WHERE id = ?');
+  for (const u of existingUsers) {
+    if (!u.password.includes(':')) {
+      updatePw.run(hashPassword(u.password), u.id);
+      console.log(`✓ Password user ID ${u.id} berhasil dimigrasikan ke crypto.scrypt hash.`);
     }
   }
 
@@ -238,9 +263,86 @@ function seedDatabase(forceReset = false) {
     console.log(`✓ Matriks kecocokan awal seeded (${DEFAULT_MATRIX_DATA.length} Kombinasi)`);
   }
 
+  // 4b. Seed Skenario Bobot (HANYA JIKA TABEL KOSONG)
+  const scenarioCount = db.prepare('SELECT COUNT(*) as count FROM scenarios').get().count;
+  if (scenarioCount === 0) {
+    const activeCriteria = db.prepare('SELECT code, weight FROM criteria ORDER BY code ASC').all();
+    const baseWeights = {};
+    activeCriteria.forEach(c => { baseWeights[c.code] = c.weight; });
+    const defaultWeights = {
+      C1: baseWeights.C1 ?? 0.35,
+      C2: baseWeights.C2 ?? 0.25,
+      C3: baseWeights.C3 ?? 0.20,
+      C4: baseWeights.C4 ?? 0.20
+    };
+
+    const defaultScenarios = [
+      {
+        code: 'SCN-DASAR',
+        name: 'Bobot Dasar',
+        description: 'Bobot acuan dasar rancangan awal (C1 35%, C2 25%, C3 20%, C4 20%).',
+        is_default: 1,
+        weights: defaultWeights
+      },
+      {
+        code: 'SCN-C1',
+        name: 'C1 Daun Diperkuat',
+        description: 'Uji sensitivitas memperkuat kriteria Kondisi Daun (50-20-15-15).',
+        is_default: 0,
+        weights: { C1: 0.50, C2: 0.20, C3: 0.15, C4: 0.15 }
+      },
+      {
+        code: 'SCN-C2',
+        name: 'C2 Fase Diperkuat',
+        description: 'Uji sensitivitas memperkuat kriteria Fase Bibit (25-45-15-15).',
+        is_default: 0,
+        weights: { C1: 0.25, C2: 0.45, C3: 0.15, C4: 0.15 }
+      },
+      {
+        code: 'SCN-C3',
+        name: 'C3 pH Media Diperkuat',
+        description: 'Uji sensitivitas memperkuat kriteria pH Media (25-20-40-15).',
+        is_default: 0,
+        weights: { C1: 0.25, C2: 0.20, C3: 0.40, C4: 0.15 }
+      },
+      {
+        code: 'SCN-C4',
+        name: 'C4 Kelembapan Diperkuat',
+        description: 'Uji sensitivitas memperkuat kriteria Kelembapan Media (25-20-15-40).',
+        is_default: 0,
+        weights: { C1: 0.25, C2: 0.20, C3: 0.15, C4: 0.40 }
+      }
+    ];
+
+    const insertScenario = db.prepare(`
+      INSERT INTO scenarios (code, name, description, is_default, created_by)
+      VALUES (?, ?, ?, ?, 'system')
+    `);
+    const insertWeight = db.prepare(`
+      INSERT INTO scenario_weights (scenario_id, criteria_code, weight)
+      VALUES (?, ?, ?)
+    `);
+
+    const seedScenariosTx = db.transaction(() => {
+      for (const sc of defaultScenarios) {
+        const info = insertScenario.run(sc.code, sc.name, sc.description, sc.is_default);
+        const scenarioId = info.lastInsertRowid;
+        for (const [critCode, w] of Object.entries(sc.weights)) {
+          insertWeight.run(scenarioId, critCode, w);
+        }
+      }
+    });
+    seedScenariosTx();
+    console.log(`✓ Skenario bobot seeded (${defaultScenarios.length} Skenario)`);
+  }
+
   // 5. Seed Riwayat Rekomendasi (HANYA JIKA TABEL KOSONG, Point 2: Dihitung lewat SawService + DosageService!)
   const recCount = db.prepare('SELECT COUNT(*) as count FROM recommendations').get().count;
   if (recCount === 0) {
+    const baseScenario = db.prepare('SELECT id, name FROM scenarios WHERE is_default = 1 ORDER BY id ASC LIMIT 1').get();
+    const scenarioId = baseScenario ? baseScenario.id : null;
+    const scenarioName = baseScenario ? baseScenario.name : 'Bobot Dasar';
+
     const scenarios = [
       {
         batch_code: 'BS-2026-001',
@@ -294,12 +396,14 @@ function seedDatabase(forceReset = false) {
         batch_code, variety, leaf_condition, growth_phase, media_ph, media_moisture,
         timing_status, timing_title, timing_note, top_fertilizer_code, top_fertilizer_name,
         top_score, is_equivalent, second_fertilizer_code, second_fertilizer_name, second_score,
-        dosage_level, dosage_amount, application_method, agronomic_notes, calculation_json, created_at
+        dosage_level, dosage_amount, application_method, agronomic_notes, calculation_json,
+        engine_version, run_by, scenario_id, scenario_name, created_at
       ) VALUES (
         @batch_code, @variety, @leaf_condition, @growth_phase, @media_ph, @media_moisture,
         @timing_status, @timing_title, @timing_note, @top_fertilizer_code, @top_fertilizer_name,
         @top_score, @is_equivalent, @second_fertilizer_code, @second_fertilizer_name, @second_score,
-        @dosage_level, @dosage_amount, @application_method, @agronomic_notes, @calculation_json, @created_at
+        @dosage_level, @dosage_amount, @application_method, @agronomic_notes, @calculation_json,
+        @engine_version, @run_by, @scenario_id, @scenario_name, @created_at
       )
     `);
 
@@ -378,6 +482,25 @@ function seedDatabase(forceReset = false) {
 
         const calculationPayload = {
           input: sc,
+          metadata: {
+            engine_version: VERSI_MESIN,
+            run_by: 'publik',
+            scenario_id: scenarioId,
+            scenario_name: scenarioName,
+            calculated_at: sc.created_at
+          },
+          engine_version: VERSI_MESIN,
+          run_by: 'publik',
+          scenario_id: scenarioId,
+          scenario_name: scenarioName,
+          weights_used: sawResult ? sawResult.weights : null,
+          values_x: sawResult ? sawResult.values : null,
+          references: sawResult ? sawResult.references : null,
+          normalized_r: sawResult ? sawResult.normalized : null,
+          contributions_c: sawResult ? sawResult.contributions : null,
+          scores_v: sawResult ? sawResult.scores : null,
+          ranking: sawResult ? sawResult.ranking : null,
+          warnings: sawResult ? sawResult.warnings : [],
           timing,
           saw: sawResult,
           dosage: dosageInfo,
@@ -407,6 +530,10 @@ function seedDatabase(forceReset = false) {
           application_method: dosageInfo.method,
           agronomic_notes: dosageInfo.agronomicNotes,
           calculation_json: JSON.stringify(calculationPayload),
+          engine_version: VERSI_MESIN,
+          run_by: 'publik',
+          scenario_id: scenarioId,
+          scenario_name: scenarioName,
           created_at: sc.created_at
         });
       }

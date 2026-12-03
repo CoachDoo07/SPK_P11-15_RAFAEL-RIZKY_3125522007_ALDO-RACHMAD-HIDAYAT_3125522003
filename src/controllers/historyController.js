@@ -1,14 +1,15 @@
 const db = require('../config/database');
+const AuditService = require('../services/auditService');
 
 class HistoryController {
   /**
-   * Menampilkan daftar seluruh riwayat rekomendasi
+   * Menampilkan daftar riwayat rekomendasi aktif (deleted_at IS NULL)
    */
   static getIndex(req, res) {
     try {
       const { status, phase, q } = req.query;
 
-      let query = 'SELECT * FROM recommendations WHERE 1=1';
+      let query = 'SELECT * FROM recommendations WHERE deleted_at IS NULL';
       const params = [];
 
       if (status && status !== 'all') {
@@ -48,60 +49,100 @@ class HistoryController {
   }
 
   /**
-   * Hapus satu data riwayat
+   * Soft delete satu data riwayat (Admin) — tidak menghapus baris fisik agar bukti audit terjaga
    */
   static deleteItem(req, res) {
     try {
       const { id } = req.params;
-      db.prepare('DELETE FROM recommendations WHERE id = ?').run(id);
+      const target = db.prepare('SELECT id, batch_code, deleted_at FROM recommendations WHERE id = ?').get(id);
+
+      if (!target || target.deleted_at) {
+        req.session.flash = {
+          type: 'error',
+          message: 'Data riwayat tidak ditemukan atau sudah diarsipkan.'
+        };
+        return res.redirect('/riwayat');
+      }
+
+      const actor = req.session?.user?.username || 'admin';
+      db.prepare(`
+        UPDATE recommendations
+        SET deleted_at = CURRENT_TIMESTAMP, deleted_by = ?
+        WHERE id = ? AND deleted_at IS NULL
+      `).run(actor, id);
+
+      AuditService.logFromRequest(req, {
+        action: 'HAPUS_RIWAYAT',
+        targetType: 'recommendation',
+        targetId: String(id),
+        status: 'BERHASIL',
+        detail: `Soft delete riwayat batch '${target.batch_code}' (ID ${id}) oleh ${actor}.`
+      });
 
       req.session.flash = {
         type: 'success',
-        message: 'Data riwayat berhasil dihapus.'
+        message: `Data riwayat #${target.batch_code} berhasil diarsipkan (soft delete).`
       };
       res.redirect('/riwayat');
     } catch (error) {
       console.error('Error on deleteItem:', error);
       req.session.flash = {
         type: 'error',
-        message: 'Gagal menghapus data riwayat.'
+        message: 'Gagal mengarsipkan data riwayat.'
       };
       res.redirect('/riwayat');
     }
   }
 
   /**
-   * Hapus seluruh data riwayat (Admin)
+   * Soft delete seluruh data riwayat aktif (Admin)
    */
   static clearAll(req, res) {
     try {
-      db.prepare('DELETE FROM recommendations').run();
+      const actor = req.session?.user?.username || 'admin';
+      const result = db.prepare(`
+        UPDATE recommendations
+        SET deleted_at = CURRENT_TIMESTAMP, deleted_by = ?
+        WHERE deleted_at IS NULL
+      `).run(actor);
+
+      AuditService.logFromRequest(req, {
+        action: 'KOSONGKAN_RIWAYAT',
+        targetType: 'recommendation',
+        targetId: 'all',
+        status: 'BERHASIL',
+        detail: `Soft delete seluruh riwayat aktif (${result.changes} baris) oleh ${actor}.`
+      });
+
       req.session.flash = {
         type: 'success',
-        message: 'Seluruh data riwayat rekomendasi berhasil dikosongkan.'
+        message: `Seluruh data riwayat aktif (${result.changes} entri) berhasil diarsipkan (soft delete).`
       };
       res.redirect('/riwayat');
     } catch (error) {
       console.error('Error on clearAll:', error);
       req.session.flash = {
         type: 'error',
-        message: 'Gagal mengosongkan seluruh riwayat rekomendasi.'
+        message: 'Gagal mengarsipkan seluruh riwayat rekomendasi.'
       };
       res.redirect('/riwayat');
     }
   }
 
   /**
-   * Ekspor Riwayat ke Format CSV (dengan proteksi formula injection, Point 12)
+   * Ekspor Riwayat Aktif ke Format CSV (dengan proteksi formula injection, Point 12)
    */
   static exportCsv(req, res) {
     try {
-      const rows = db.prepare('SELECT * FROM recommendations ORDER BY id DESC').all();
+      const rows = db.prepare('SELECT * FROM recommendations WHERE deleted_at IS NULL ORDER BY id DESC').all();
 
       const headers = [
         'ID',
         'Kode Batch',
         'Varietas',
+        'Skenario Bobot',
+        'Versi Mesin',
+        'Pelaksana',
         'Kondisi Daun',
         'Fase Bibit',
         'pH Media',
@@ -117,8 +158,6 @@ class HistoryController {
         'Waktu Pembuatan'
       ];
 
-      // Format CSV escape dengan proteksi formula injection (Point 12)
-      // Jika diawali '=', '+', '-', '@', '\t', atau '\r', awali dengan kutip tunggal "'"
       const escapeCsv = (val) => {
         if (val === null || val === undefined) return '""';
         let s = String(val);
@@ -129,7 +168,7 @@ class HistoryController {
         return `"${s}"`;
       };
 
-      let csvContent = '\uFEFF'; // UTF-8 BOM agar terbaca di Excel tanpa issue karakter
+      let csvContent = '\uFEFF';
       csvContent += headers.map(escapeCsv).join(',') + '\r\n';
 
       for (const row of rows) {
@@ -137,6 +176,9 @@ class HistoryController {
           row.id,
           row.batch_code,
           row.variety,
+          row.scenario_name || 'Bobot Dasar',
+          row.engine_version || '1.0.0',
+          row.run_by || 'publik',
           row.leaf_condition,
           row.growth_phase,
           row.media_ph,

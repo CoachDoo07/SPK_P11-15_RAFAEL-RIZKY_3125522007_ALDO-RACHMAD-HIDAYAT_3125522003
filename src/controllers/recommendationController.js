@@ -1,6 +1,9 @@
 const db = require('../config/database');
 const SawService = require('../services/sawService');
 const DosageService = require('../services/dosageService');
+const ScenarioService = require('../services/scenarioService');
+const AuditService = require('../services/auditService');
+const { VERSI_MESIN } = require('../services/saw');
 
 class RecommendationController {
   /**
@@ -9,8 +12,8 @@ class RecommendationController {
   static generateNextBatchCode() {
     const year = new Date().getFullYear();
     const prefix = `BS-${year}-`;
-    const rows = db.prepare("SELECT batch_code FROM recommendations WHERE batch_code LIKE ?").all(`${prefix}%`);
-    
+    const rows = db.prepare('SELECT batch_code FROM recommendations WHERE batch_code LIKE ?').all(`${prefix}%`);
+
     let maxNum = 0;
     for (const r of rows) {
       const match = r.batch_code.match(/BS-\d{4}-(\d+)/);
@@ -20,10 +23,9 @@ class RecommendationController {
       }
     }
 
-    // Cek sequence persisten di app_sequences (agar tetap lanjut meski riwayat dikosongkan)
     let seqVal = 0;
     try {
-      const seqRow = db.prepare("SELECT current_val FROM app_sequences WHERE name = ?").get(`batch_${year}`);
+      const seqRow = db.prepare('SELECT current_val FROM app_sequences WHERE name = ?').get(`batch_${year}`);
       if (seqRow) {
         seqVal = seqRow.current_val;
       }
@@ -32,7 +34,6 @@ class RecommendationController {
     let nextNum = Math.max(maxNum, seqVal) + 1;
     let candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
 
-    // Pastikan tidak bentrok dengan data yang ada
     while (db.prepare('SELECT 1 FROM recommendations WHERE batch_code = ?').get(candidate)) {
       nextNum++;
       candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
@@ -50,18 +51,34 @@ class RecommendationController {
   }
 
   /**
-   * Menampilkan form input kondisi bibit & media tanam
+   * Menampilkan form input kondisi bibit, media tanam, dan pilihan skenario
    */
   static getForm(req, res) {
     try {
       const criteria = db.prepare('SELECT * FROM criteria ORDER BY code ASC').all();
       const fertilizers = db.prepare('SELECT * FROM fertilizers ORDER BY code ASC').all();
+      const scenarios = ScenarioService.listAll();
+      const defaultScenario = ScenarioService.getDefaultScenario();
       const nextBatchCode = RecommendationController.generateNextBatchCode();
+
+      // Cek apakah bobot aktif di Pengaturan masih identik dengan Bobot Dasar
+      let activeMatchesDefault = true;
+      if (defaultScenario && defaultScenario.weights) {
+        for (const c of criteria) {
+          if (Math.abs(Number(c.weight) - Number(defaultScenario.weights[c.code] ?? c.weight)) > 1e-6) {
+            activeMatchesDefault = false;
+            break;
+          }
+        }
+      }
 
       res.render('recommendation/form', {
         title: 'Form Analisis Rekomendasi Pupuk',
         criteria,
         fertilizers,
+        scenarios,
+        defaultScenario,
+        activeMatchesDefault,
         nextBatchCode
       });
     } catch (error) {
@@ -71,7 +88,7 @@ class RecommendationController {
   }
 
   /**
-   * Proses perhitungan SAW dan penentuan dosis
+   * Proses perhitungan SAW, pemilihan skenario, penentuan dosis, dan penyimpanan snapshot
    */
   static postCalculate(req, res) {
     try {
@@ -81,7 +98,8 @@ class RecommendationController {
         leaf_condition,
         growth_phase,
         media_ph,
-        media_moisture
+        media_moisture,
+        scenario_id
       } = req.body;
 
       // 1. Validasi Keberadaan Input
@@ -116,7 +134,27 @@ class RecommendationController {
         return res.redirect('/rekomendasi/baru');
       }
 
-      // 3. Validasi Panjang batch_code dan variety (maksimal 40 karakter, Point 6)
+      // 3. Resolusi Skenario Bobot (bila dipilih)
+      let selectedScenario = null;
+      let weightsOverride = null;
+      let scenarioName = 'Bobot Aktif (Pengaturan)';
+      const cleanScenarioId = scenario_id !== undefined && scenario_id !== null ? String(scenario_id).trim() : '';
+
+      if (cleanScenarioId && cleanScenarioId !== 'active') {
+        if (!/^[1-9]\d*$/.test(cleanScenarioId)) {
+          req.session.flash = { type: 'error', message: 'Skenario bobot yang dipilih tidak valid!' };
+          return res.redirect('/rekomendasi/baru');
+        }
+        selectedScenario = ScenarioService.getById(parseInt(cleanScenarioId, 10));
+        if (!selectedScenario) {
+          req.session.flash = { type: 'error', message: 'Skenario bobot yang dipilih tidak ditemukan!' };
+          return res.redirect('/rekomendasi/baru');
+        }
+        weightsOverride = selectedScenario.weights;
+        scenarioName = selectedScenario.name;
+      }
+
+      // 4. Validasi Panjang batch_code dan variety (maksimal 40 karakter, Point 6)
       let cleanBatch = (batch_code && typeof batch_code === 'string') ? batch_code.trim() : '';
       let cleanVariety = (variety && typeof variety === 'string') ? variety.trim() : 'DxP Unggul';
 
@@ -157,8 +195,10 @@ class RecommendationController {
         } catch (e) {}
       }
 
-      // 4. CEK KELAYAKAN WAKTU PEMUPUKAN
+      // 5. CEK KELAYAKAN WAKTU PEMUPUKAN
       const timing = DosageService.checkTimingSuitability(media_moisture);
+      const runBy = (req.session && req.session.user && req.session.user.username) ? req.session.user.username : 'publik';
+      const calculatedAt = new Date().toISOString();
 
       let topFertilizerCode = null;
       let topFertilizerName = null;
@@ -181,26 +221,28 @@ class RecommendationController {
         phAdjustment: null
       };
 
-      // 5. Alur TUNDA (Point 7): Jika terlalu basah, JANGAN jalankan SAW dan JANGAN beri ranking
+      // 6. Alur TUNDA (Point 7): Jika terlalu basah, JANGAN jalankan SAW dan JANGAN beri ranking
       if (timing.status === 'TUNDA') {
         topFertilizerName = 'Tidak ditentukan (Pemupukan Ditunda)';
         topFertilizerCode = null;
         topScore = null;
       } else {
-        // Status LAYAK atau SIRAM_DAHULU: Jalankan SAW
-        sawResult = SawService.calculate({
-          leafCondition: leaf_condition,
-          growthPhase: growth_phase,
-          mediaPh: media_ph,
-          mediaMoisture: media_moisture
-        });
+        // Status LAYAK atau SIRAM_DAHULU: Jalankan SAW (presisi penuh)
+        sawResult = SawService.calculate(
+          {
+            leafCondition: leaf_condition,
+            growthPhase: growth_phase,
+            mediaPh: media_ph,
+            mediaMoisture: media_moisture
+          },
+          weightsOverride ? { weightsOverride } : {}
+        );
 
         const top1 = sawResult.topAlternative;
         topFertilizerCode = top1.fertilizerCode;
         topFertilizerName = top1.fertilizerName;
         topScore = top1.score;
 
-        // Selalu simpan informasi pupuk peringkat 2 (Point 2)
         if (sawResult.ranking.length >= 2) {
           const top2 = sawResult.ranking[1];
           secondFertilizerCode = top2.fertilizerCode;
@@ -208,11 +250,8 @@ class RecommendationController {
           secondScore = top2.score;
         }
 
-        // Cek pilihan setara (Point 5)
         if (sawResult.isEquivalent) {
           isEquivalent = 1;
-
-          // Hitung dosis pupuk peringkat kedua (Point 5)
           dosageSecond = DosageService.determineDosage({
             fertilizerCode: secondFertilizerCode,
             fertilizerName: secondFertilizerName,
@@ -222,7 +261,6 @@ class RecommendationController {
           });
         }
 
-        // Tentukan dosis pupuk utama (Point 4 & 18)
         dosageInfo = DosageService.determineDosage({
           fertilizerCode: topFertilizerCode,
           fertilizerName: topFertilizerName,
@@ -232,7 +270,16 @@ class RecommendationController {
         });
       }
 
-      // 6. Simpan data lengkap perhitungan ke format JSON
+      // Snapshot bobot bila TUNDA
+      let fallbackWeights = weightsOverride;
+      if (!fallbackWeights) {
+        fallbackWeights = {};
+        db.prepare('SELECT code, weight FROM criteria ORDER BY code ASC').all().forEach(c => {
+          fallbackWeights[c.code] = c.weight;
+        });
+      }
+
+      // 7. Simpan snapshot lengkap perhitungan ke format JSON (V08: immutable snapshot)
       const calculationPayload = {
         input: {
           batch_code: cleanBatch,
@@ -242,11 +289,30 @@ class RecommendationController {
           media_ph,
           media_moisture
         },
+        metadata: {
+          engine_version: VERSI_MESIN,
+          run_by: runBy,
+          scenario_id: selectedScenario ? selectedScenario.id : null,
+          scenario_name: scenarioName,
+          calculated_at: calculatedAt
+        },
+        engine_version: VERSI_MESIN,
+        run_by: runBy,
+        scenario_id: selectedScenario ? selectedScenario.id : null,
+        scenario_name: scenarioName,
+        weights_used: sawResult ? sawResult.weights : fallbackWeights,
+        values_x: sawResult ? sawResult.values : null,
+        references: sawResult ? sawResult.references : null,
+        normalized_r: sawResult ? sawResult.normalized : null,
+        contributions_c: sawResult ? sawResult.contributions : null,
+        scores_v: sawResult ? sawResult.scores : null,
+        ranking: sawResult ? sawResult.ranking : null,
+        warnings: sawResult ? sawResult.warnings : [],
         timing,
         saw: sawResult,
         dosage: dosageInfo,
-        dosageSecond, // Point 5: Dosis pupuk setara
-        calculatedAt: new Date().toISOString()
+        dosageSecond,
+        calculatedAt
       };
 
       const stmt = db.prepare(`
@@ -254,12 +320,14 @@ class RecommendationController {
           batch_code, variety, leaf_condition, growth_phase, media_ph, media_moisture,
           timing_status, timing_title, timing_note, top_fertilizer_code, top_fertilizer_name,
           top_score, is_equivalent, second_fertilizer_code, second_fertilizer_name, second_score,
-          dosage_level, dosage_amount, application_method, agronomic_notes, calculation_json
+          dosage_level, dosage_amount, application_method, agronomic_notes, calculation_json,
+          engine_version, run_by, scenario_id, scenario_name
         ) VALUES (
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?
         )
       `);
 
@@ -284,8 +352,22 @@ class RecommendationController {
         dosageInfo.amount,
         dosageInfo.method,
         dosageInfo.agronomicNotes,
-        JSON.stringify(calculationPayload)
+        JSON.stringify(calculationPayload),
+        VERSI_MESIN,
+        runBy,
+        selectedScenario ? selectedScenario.id : null,
+        scenarioName
       );
+
+      try {
+        AuditService.logFromRequest(req, {
+          action: 'BUAT_RUN',
+          targetType: 'recommendation',
+          targetId: String(result.lastInsertRowid),
+          status: 'BERHASIL',
+          detail: `Run #${cleanBatch} (${timing.status}) dengan skenario '${scenarioName}' oleh ${runBy}.`
+        });
+      } catch (e) {}
 
       req.session.flash = {
         type: 'success',
@@ -307,17 +389,88 @@ class RecommendationController {
   }
 
   /**
-   * Menampilkan hasil rekomendasi dan rincian langkah perhitungan SAW
+   * Membangun objek jejak audit untuk satu alternatif terpilih pada halaman hasil
+   */
+  static buildSingleAlternativeTrace(calc, rec, requestedAltCode) {
+    if (!calc || !calc.saw || !Array.isArray(calc.saw.decisionMatrix) || calc.saw.decisionMatrix.length === 0) {
+      return null;
+    }
+
+    const saw = calc.saw;
+    const validCodes = saw.decisionMatrix.map(r => r.fertilizerCode);
+    const defaultCode = (rec && rec.top_fertilizer_code && validCodes.includes(rec.top_fertilizer_code))
+      ? rec.top_fertilizer_code
+      : (saw.ranking && saw.ranking[0] ? saw.ranking[0].fertilizerCode : validCodes[0]);
+
+    const altCode = requestedAltCode && validCodes.includes(requestedAltCode) ? requestedAltCode : defaultCode;
+    const rawRow = saw.decisionMatrix.find(r => r.fertilizerCode === altCode);
+    const normRow = (saw.normalizedMatrix || []).find(r => r.fertilizerCode === altCode);
+    const weightRow = (saw.weightedMatrix || []).find(r => r.fertilizerCode === altCode);
+    const rankItem = (saw.ranking || []).find(r => r.fertilizerCode === altCode);
+
+    const criteriaList = saw.criteriaList || [
+      { code: 'C1', name: 'Kondisi Daun', type: 'benefit' },
+      { code: 'C2', name: 'Fase Bibit', type: 'benefit' },
+      { code: 'C3', name: 'pH Media', type: 'benefit' },
+      { code: 'C4', name: 'Kelembapan Media', type: 'benefit' }
+    ];
+
+    const refs = saw.references || saw.maxPerCriteria || {};
+    const rows = criteriaList.map(c => {
+      const dir = (c.type || 'benefit').toLowerCase();
+      const rawValue = rawRow && rawRow.scores ? rawRow.scores[c.code] : null;
+      const rationale = rawRow && rawRow.rationales ? rawRow.rationales[c.code] : '';
+      const reference = refs[c.code] !== undefined ? refs[c.code] : null;
+      const normalizedVal = (saw.normalized && saw.normalized[altCode])
+        ? saw.normalized[altCode][c.code]
+        : (normRow && normRow.values ? normRow.values[c.code] : null);
+      const weight = saw.weights ? saw.weights[c.code] : c.weight;
+      const contribution = (saw.contributions && saw.contributions[altCode])
+        ? saw.contributions[altCode][c.code]
+        : (weightRow && weightRow.values ? weightRow.values[c.code] : null);
+
+      return {
+        code: c.code,
+        name: c.name,
+        direction: dir,
+        referenceType: dir === 'cost' ? 'min' : 'max',
+        rawValue,
+        rationale,
+        reference,
+        normalized: normalizedVal,
+        weight,
+        contribution
+      };
+    });
+
+    const fullScore = (saw.scores && saw.scores[altCode] !== undefined)
+      ? saw.scores[altCode]
+      : (rankItem ? rankItem.score : null);
+
+    return {
+      alternativeCode: altCode,
+      alternativeName: rawRow ? rawRow.fertilizerName : altCode,
+      rank: rankItem ? (rankItem.rank || (saw.ranking.indexOf(rankItem) + 1)) : null,
+      isTied: rankItem ? Boolean(rankItem.isTied) : false,
+      score: fullScore,
+      alternatives: saw.decisionMatrix.map(r => ({ code: r.fertilizerCode, name: r.fertilizerName })),
+      rows
+    };
+  }
+
+  /**
+   * Menampilkan hasil rekomendasi, rincian langkah SAW, dan jejak audit satu alternatif
    */
   static getResult(req, res) {
     try {
       const { id } = req.params;
       const rec = db.prepare('SELECT * FROM recommendations WHERE id = ?').get(id);
+      const isAdmin = Boolean(req.session && req.session.user && req.session.user.role === 'admin');
 
-      if (!rec) {
+      if (!rec || (rec.deleted_at && !isAdmin)) {
         req.session.flash = {
           type: 'error',
-          message: 'Data rekomendasi tidak ditemukan.'
+          message: 'Data rekomendasi tidak ditemukan atau telah diarsipkan.'
         };
         return res.redirect('/riwayat');
       }
@@ -329,7 +482,6 @@ class RecommendationController {
         calculationData = {};
       }
 
-      // Ambil detail pupuk terpilih dari database
       let topFertilizerDetail = null;
       if (rec.top_fertilizer_code) {
         topFertilizerDetail = db.prepare('SELECT * FROM fertilizers WHERE code = ?').get(rec.top_fertilizer_code);
@@ -340,12 +492,18 @@ class RecommendationController {
         secondFertilizerDetail = db.prepare('SELECT * FROM fertilizers WHERE code = ?').get(rec.second_fertilizer_code);
       }
 
+      const requestedAlt = typeof req.query?.alt === 'string' ? req.query.alt.trim().toUpperCase() : null;
+      const auditTrace = rec.timing_status !== 'TUNDA'
+        ? RecommendationController.buildSingleAlternativeTrace(calculationData, rec, requestedAlt)
+        : null;
+
       res.render('recommendation/result', {
         title: `Hasil Rekomendasi #${rec.batch_code}`,
         rec,
         calc: calculationData,
         topFert: topFertilizerDetail,
-        secondFert: secondFertilizerDetail
+        secondFert: secondFertilizerDetail,
+        auditTrace
       });
     } catch (error) {
       console.error('Error on getResult:', error);

@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const { resetMatrixToDefault } = require('../config/seed');
 const { WEIGHT_TOLERANCE, validateCriteriaAndWeights } = require('../services/saw');
+const AuditService = require('../services/auditService');
 
 class SettingsController {
   /**
@@ -96,6 +97,16 @@ class SettingsController {
       });
       transaction();
 
+      try {
+        AuditService.logFromRequest(req, {
+          action: 'UBAH_BOBOT',
+          targetType: 'criteria',
+          targetId: 'C1-C4',
+          status: 'BERHASIL',
+          detail: `Bobot aktif diperbarui: ${Object.entries(weights).map(([k, v]) => `${k}=${v}`).join(', ')}.`
+        });
+      } catch (e) {}
+
       req.session.flash = {
         type: 'success',
         message: 'Bobot kriteria berhasil diperbarui! (Total bobot = 1.00)'
@@ -103,6 +114,15 @@ class SettingsController {
       res.redirect('/pengaturan');
     } catch (error) {
       console.error('Error updating weights:', error);
+      try {
+        AuditService.logFromRequest(req, {
+          action: 'UBAH_BOBOT',
+          targetType: 'criteria',
+          targetId: 'C1-C4',
+          status: 'DITOLAK',
+          detail: error && error.isDomainError ? error.message : 'Gagal memperbarui bobot kriteria.'
+        });
+      } catch (e) {}
       req.session.flash = {
         type: 'error',
         message: error && error.isDomainError ? error.message : 'Gagal memperbarui bobot kriteria.'
@@ -128,7 +148,7 @@ class SettingsController {
       }
 
       const numId = parseInt(id, 10);
-      const row = db.prepare('SELECT id FROM suitability_matrix WHERE id = ?').get(numId);
+      const row = db.prepare('SELECT id, criteria_code, subcriteria_code, fertilizer_code, score FROM suitability_matrix WHERE id = ?').get(numId);
       if (!row) {
         req.session.flash = {
           type: 'error',
@@ -164,6 +184,16 @@ class SettingsController {
         WHERE id = ?
       `).run(numScore, cleanRationale, numId);
 
+      try {
+        AuditService.logFromRequest(req, {
+          action: 'UBAH_MATRIKS',
+          targetType: 'suitability_matrix',
+          targetId: String(numId),
+          status: 'BERHASIL',
+          detail: `Sel (${row.criteria_code}, ${row.subcriteria_code}, ${row.fertilizer_code}) diubah: skor ${row.score} -> ${numScore}.`
+        });
+      } catch (e) {}
+
       req.session.flash = {
         type: 'success',
         message: 'Nilai kecocokan berhasil disimpan!'
@@ -186,6 +216,16 @@ class SettingsController {
     try {
       // Panggil fungsi resetMatrixToDefault yang khusus untuk reset (Point 1)
       resetMatrixToDefault();
+
+      try {
+        AuditService.logFromRequest(req, {
+          action: 'RESET_DEFAULT',
+          targetType: 'settings',
+          targetId: 'default',
+          status: 'BERHASIL',
+          detail: 'Bobot kriteria dan tabel matriks kecocokan dikembalikan ke default rancangan awal.'
+        });
+      } catch (e) {}
 
       req.session.flash = {
         type: 'success',

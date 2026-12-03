@@ -108,7 +108,7 @@
         <span>Identitas Bibit & Polybag</span>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <label for="batch_code" class="block text-xs font-semibold text-slate-700 mb-1">
             Kode Batch / Nomor Polybag <span class="text-red-500">*</span>
@@ -132,6 +132,28 @@
             <option value="DxP Lonsum">DxP Lonsum</option>
           </select>
           <p class="text-[11px] text-slate-400 mt-1">Varietas bibit bersertifikat unggul.</p>
+        </div>
+
+        <div>
+          <label for="scenario_id" class="block text-xs font-semibold text-slate-700 mb-1">
+            Skenario Bobot SAW
+          </label>
+          <select id="scenario_id" name="scenario_id" class="w-full text-sm px-3.5 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-palm-500 focus:border-palm-500 transition">
+            <option value="active" <%= typeof activeMatchesDefault !== 'undefined' && !activeMatchesDefault ? 'selected' : '' %>>
+              Bobot Aktif (Pengaturan: <%= (weightMap.C1 ?? 0.35).toFixed(2) %>/<%= (weightMap.C2 ?? 0.25).toFixed(2) %>/<%= (weightMap.C3 ?? 0.20).toFixed(2) %>/<%= (weightMap.C4 ?? 0.20).toFixed(2) %>)
+            </option>
+            <% if (typeof scenarios !== 'undefined' && Array.isArray(scenarios)) { %>
+              <% scenarios.forEach(sc => { 
+                const wStr = ['C1','C2','C3','C4'].map(k => Number(sc.weights[k] ?? 0).toFixed(2)).join('/');
+                const selectThis = (typeof activeMatchesDefault === 'undefined' || activeMatchesDefault) && sc.is_default === 1;
+              %>
+                <option value="<%= sc.id %>" <%= selectThis ? 'selected' : '' %>>
+                  <%= sc.name %> (<%= wStr %>)
+                </option>
+              <% }) %>
+            <% } %>
+          </select>
+          <p class="text-[11px] text-slate-400 mt-1">Pilih skenario bobot untuk run ini (<a href="/skenario" class="text-palm-700 underline">kelola skenario</a>).</p>
         </div>
       </div>
     </div>

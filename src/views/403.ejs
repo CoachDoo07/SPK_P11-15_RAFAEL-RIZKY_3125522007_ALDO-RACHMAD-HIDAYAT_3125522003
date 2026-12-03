@@ -1,0 +1,23 @@
+<%- include('./layouts/header') %>
+
+<div class="min-h-[55vh] flex items-center justify-center py-10 px-4">
+  <div class="max-w-lg w-full bg-white rounded-2xl shadow-lg border border-red-200 p-8 text-center">
+    <div class="w-16 h-16 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center text-3xl mx-auto mb-4">
+      <i class="fas fa-shield-alt"></i>
+    </div>
+    <h1 class="text-3xl font-extrabold text-slate-900 mb-2">403 — Akses Ditolak</h1>
+    <p class="text-sm text-slate-600 mb-6 leading-relaxed">
+      <%= typeof message !== 'undefined' ? message : 'Peran Anda hanya memiliki izin lihat-saja (viewer) dan tidak diperbolehkan melakukan perubahan data atau mengakses halaman admin.' %>
+    </p>
+    <div class="flex flex-wrap justify-center gap-3">
+      <a href="/" class="inline-flex items-center px-5 py-2.5 rounded-xl bg-palm-600 hover:bg-palm-700 text-white font-bold text-xs shadow transition">
+        <i class="fas fa-home mr-1.5"></i> Kembali ke Dashboard
+      </a>
+      <a href="/skenario" class="inline-flex items-center px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition">
+        <i class="fas fa-layer-group mr-1.5"></i> Lihat Skenario Bobot
+      </a>
+    </div>
+  </div>
+</div>
+
+<%- include('./layouts/footer') %>
