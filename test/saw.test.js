@@ -106,12 +106,14 @@ const sawP = SawService.calculate({
 });
 
 assert.strictEqual(sawP.ranking[0].fertilizerCode, 'A2', 'Peringkat 1 harus NPK (A2)');
-assert.strictEqual(sawP.ranking[0].score, 0.85, 'Skor peringkat 1 harus tepat 0.85');
+assert.ok(Math.abs(sawP.ranking[0].score - 0.85) < 1e-9, 'Skor presisi penuh peringkat 1 harus mendekati 0.85');
+assert.strictEqual(Number(sawP.ranking[0].score.toFixed(4)), 0.85, 'Skor tampilan bulat peringkat 1 harus 0.85');
 assert.strictEqual(sawP.ranking[1].fertilizerCode, 'A3', 'Peringkat 2 harus SP-36 (A3)');
-assert.strictEqual(sawP.ranking[1].score, 0.83, 'Skor peringkat 2 harus tepat 0.83');
+assert.ok(Math.abs(sawP.ranking[1].score - 0.83) < 1e-9, 'Skor presisi penuh peringkat 2 harus mendekati 0.83');
+assert.strictEqual(Number(sawP.ranking[1].score.toFixed(4)), 0.83, 'Skor tampilan bulat peringkat 2 harus 0.83');
 assert.strictEqual(sawP.isEquivalent, true, 'isEquivalent harus true karena selisih 0.02 < 0.05');
-console.log(`   ✓ Peringkat 1: ${sawP.ranking[0].fertilizerName} (${sawP.ranking[0].score})`);
-console.log(`   ✓ Peringkat 2: ${sawP.ranking[1].fertilizerName} (${sawP.ranking[1].score})`);
+console.log(`   ✓ Peringkat 1: ${sawP.ranking[0].fertilizerName} (${sawP.ranking[0].score.toFixed(4)})`);
+console.log(`   ✓ Peringkat 2: ${sawP.ranking[1].fertilizerName} (${sawP.ranking[1].score.toFixed(4)})`);
 console.log(`   ✓ Selisih 0.02 (< 0.05) -> isEquivalent: ${sawP.isEquivalent} teruji ketat`);
 
 // 7. Uji Perhitungan Normalisasi Kriteria Cost (min/x) vs Benefit (x/max)
@@ -131,8 +133,9 @@ const c3Scores = sawCostTest.decisionMatrix.map(row => row.scores.C3);
 const minC3 = Math.min(...c3Scores);
 for (const row of sawCostTest.decisionMatrix) {
   const normVal = sawCostTest.normalizedMatrix.find(r => r.fertilizerCode === row.fertilizerCode).values.C3;
-  const expected = Number((minC3 / row.scores.C3).toFixed(4));
-  assert.strictEqual(normVal, expected, `Normalisasi cost untuk skor ${row.scores.C3} harus ${expected}`);
+  const expected = minC3 / row.scores.C3;
+  assert.ok(Math.abs(normVal - expected) < 1e-12, `Normalisasi cost presisi penuh untuk skor ${row.scores.C3} harus ${expected}`);
+  assert.strictEqual(Number(normVal.toFixed(4)), Number(expected.toFixed(4)), `Normalisasi cost tampilan untuk skor ${row.scores.C3} harus ${expected.toFixed(4)}`);
 }
 console.log('   ✓ Kriteria cost berhasil dinormalisasi dengan formula min(x)/x');
 
@@ -147,8 +150,9 @@ const sawBenefitTest = SawService.calculate({
 const maxC3 = Math.max(...sawBenefitTest.decisionMatrix.map(r => r.scores.C3));
 for (const row of sawBenefitTest.decisionMatrix) {
   const normVal = sawBenefitTest.normalizedMatrix.find(r => r.fertilizerCode === row.fertilizerCode).values.C3;
-  const expected = Number((row.scores.C3 / maxC3).toFixed(4));
-  assert.strictEqual(normVal, expected, `Normalisasi benefit untuk skor ${row.scores.C3} harus ${expected}`);
+  const expected = row.scores.C3 / maxC3;
+  assert.ok(Math.abs(normVal - expected) < 1e-12, `Normalisasi benefit presisi penuh untuk skor ${row.scores.C3} harus ${expected}`);
+  assert.strictEqual(Number(normVal.toFixed(4)), Number(expected.toFixed(4)), `Normalisasi benefit tampilan untuk skor ${row.scores.C3} harus ${expected.toFixed(4)}`);
 }
 console.log('   ✓ Kriteria benefit berhasil dinormalisasi dengan formula x/max(x)');
 assert.strictEqual(SawService.EQUIVALENCE_THRESHOLD, 0.05);

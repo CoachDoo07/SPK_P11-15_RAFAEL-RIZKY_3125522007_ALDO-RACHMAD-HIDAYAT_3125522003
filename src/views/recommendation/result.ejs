@@ -101,8 +101,20 @@
             <span><strong>Peringatan Pilihan Setara:</strong> Selisih skor peringkat 1 (<%= rec.top_fertilizer_name %>) dan peringkat 2 (<%= rec.second_fertilizer_name %>) kurang dari 0.05. Keduanya merupakan rekomendasi setara.</span>
           </div>
           <span class="hidden sm:inline-block px-2.5 py-0.5 rounded bg-purple-900/60 font-mono text-purple-200 text-xs font-bold">
-            &Delta; = <%= rec.top_score && rec.second_score ? Math.abs(rec.top_score - rec.second_score).toFixed(4) : '< 0.05' %>
+            &Delta; = <%= rec.top_score !== null && rec.second_score !== null ? Math.abs(rec.top_score - rec.second_score).toFixed(4) : '< 0.05' %>
           </span>
+        </div>
+      <% } %>
+
+      <!-- Tie (Skor Sama <= 1e-9) Warning Banner -->
+      <% if (calc && calc.saw && Array.isArray(calc.saw.warnings) && calc.saw.warnings.length > 0) { %>
+        <div class="bg-amber-50 border-b border-amber-200 text-amber-950 px-5 py-3 text-xs space-y-1">
+          <% calc.saw.warnings.forEach(warn => { %>
+            <div class="flex items-start space-x-2">
+              <i class="fas fa-exclamation-triangle text-amber-600 mt-0.5"></i>
+              <span><strong>Peringatan Mesin SAW:</strong> <%= warn %></span>
+            </div>
+          <% }) %>
         </div>
       <% } %>
 
@@ -238,7 +250,7 @@
                   <i class="fas fa-balance-scale mr-1 text-purple-700"></i> Rekomendasi Pilihan Setara: <%= rec.second_fertilizer_name %> (<%= rec.second_fertilizer_code %>)
                 </span>
                 <p class="text-purple-800 text-[11px] mt-0.5">
-                  Nilai skor preferensi: <strong class="font-mono"><%= rec.second_score ? rec.second_score.toFixed(4) : '-' %></strong>. Anda dapat mengaplikasikan alternatif ini jika stok pupuk utama tidak tersedia di gudang pembibitan.
+                  Nilai skor preferensi: <strong class="font-mono"><%= rec.second_score !== null ? rec.second_score.toFixed(4) : '-' %></strong>. Anda dapat mengaplikasikan alternatif ini jika stok pupuk utama tidak tersedia di gudang pembibitan.
                 </p>
               </div>
               <% if (secondFert) { %>
@@ -294,31 +306,35 @@
       <h3 class="font-bold text-slate-800 text-sm">Parameter Masukan Kondisi Bibit & Media</h3>
     </div>
 
+    <% const sawWeights = (calc && calc.saw && calc.saw.weights) ? calc.saw.weights : { C1: 0.35, C2: 0.25, C3: 0.20, C4: 0.20 }; %>
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
-        <p class="text-slate-400">Kondisi Daun (C1 - 35%)</p>
+        <p class="text-slate-400">Kondisi Daun (C1 - <%= (Number(sawWeights.C1) * 100).toFixed(0) %>%)</p>
         <p class="font-bold text-slate-800 mt-1 capitalize"><%= rec.leaf_condition.replace(/_/g, ' ') %></p>
       </div>
 
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
-        <p class="text-slate-400">Fase Bibit (C2 - 25%)</p>
+        <p class="text-slate-400">Fase Bibit (C2 - <%= (Number(sawWeights.C2) * 100).toFixed(0) %>%)</p>
         <p class="font-bold text-slate-800 mt-1 capitalize"><%= rec.growth_phase.replace(/_/g, ' ') %></p>
       </div>
 
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
-        <p class="text-slate-400">pH Media Tanam (C3 - 20%)</p>
+        <p class="text-slate-400">pH Media Tanam (C3 - <%= (Number(sawWeights.C3) * 100).toFixed(0) %>%)</p>
         <p class="font-bold text-slate-800 mt-1 capitalize"><%= rec.media_ph %></p>
       </div>
 
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-100">
-        <p class="text-slate-400">Kelembapan Media (C4 - 20%)</p>
+        <p class="text-slate-400">Kelembapan Media (C4 - <%= (Number(sawWeights.C4) * 100).toFixed(0) %>%)</p>
         <p class="font-bold text-slate-800 mt-1 capitalize"><%= rec.media_moisture.replace(/_/g, ' ') %></p>
       </div>
     </div>
   </div>
 
   <!-- 4. TRANSPARANSI PERHITUNGAN LENGKAP METODE SAW (Hanya tampil jika tidak TUNDA, Point 7) -->
-  <% if (rec.timing_status !== 'TUNDA' && calc && calc.saw) { %>
+  <% if (rec.timing_status !== 'TUNDA' && calc && calc.saw) { 
+    const hasCostCriteria = Array.isArray(calc.saw.criteriaList) && calc.saw.criteriaList.some(c => (c.type || '').toLowerCase() === 'cost');
+    const sawRefs = calc.saw.references || calc.saw.maxPerCriteria;
+  %>
     <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
       
       <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-slate-50/50">
@@ -328,11 +344,11 @@
             <h3 class="font-extrabold text-slate-900 text-base">Transparansi Tahapan Perhitungan Metode SAW</h3>
           </div>
           <p class="text-xs text-slate-500 mt-0.5">
-            Bukti matematis lengkap: Matriks Keputusan &rarr; Normalisasi (Benefit) &rarr; Pembobotan &rarr; Skor Preferensi Akhir
+            Bukti matematis lengkap: Matriks Keputusan &rarr; Normalisasi (<%= hasCostCriteria ? 'Benefit & Cost' : 'Benefit' %>) &rarr; Pembobotan &rarr; Skor Preferensi Akhir
           </p>
         </div>
         <span class="text-xs text-palm-700 bg-palm-50 border border-palm-200 px-2.5 py-1 rounded-lg font-medium">
-          Semua Kriteria: <strong>Benefit</strong>
+          <%= hasCostCriteria ? 'Kriteria: Benefit & Cost' : 'Semua Kriteria: Benefit' %>
         </span>
       </div>
 
@@ -343,7 +359,7 @@
           <div class="flex items-center justify-between mb-2">
             <h4 class="font-bold text-slate-800 text-xs sm:text-sm flex items-center">
               <span class="w-5 h-5 rounded-full bg-slate-200 text-slate-700 text-xs flex items-center justify-center mr-2 font-mono">1</span>
-              Matriks Keputusan (\( X \)) & Nilai Maksimum Kriteria (\( \max_i x_{ij} \))
+              Matriks Keputusan (\( X \)) & Nilai Referensi Kriteria (<%= hasCostCriteria ? 'max benefit / min cost' : '\\max_i x_{ij}' %>)
             </h4>
             <span class="text-[11px] text-slate-400 font-mono">Skala Kecocokan 1 - 5</span>
           </div>
@@ -372,19 +388,19 @@
                     <td class="px-3 py-2 font-mono"><%= row.scores.C4 %></td>
                   </tr>
                 <% }) %>
-                <!-- Baris Nilai Maksimum -->
+                <!-- Baris Nilai Referensi -->
                 <tr class="bg-palm-50/70 font-bold text-palm-950">
-                  <td class="px-4 py-2 text-left">Nilai Maksimum Tiap Kriteria (\( \max x_j \))</td>
-                  <td class="px-3 py-2 font-mono text-palm-800"><%= calc.saw.maxPerCriteria.C1 %></td>
-                  <td class="px-3 py-2 font-mono text-palm-800"><%= calc.saw.maxPerCriteria.C2 %></td>
-                  <td class="px-3 py-2 font-mono text-palm-800"><%= calc.saw.maxPerCriteria.C3 %></td>
-                  <td class="px-3 py-2 font-mono text-palm-800"><%= calc.saw.maxPerCriteria.C4 %></td>
+                  <td class="px-4 py-2 text-left">Nilai Referensi Tiap Kriteria (<%= hasCostCriteria ? 'max / min' : '\\max x_j' %>)</td>
+                  <td class="px-3 py-2 font-mono text-palm-800"><%= sawRefs.C1 %></td>
+                  <td class="px-3 py-2 font-mono text-palm-800"><%= sawRefs.C2 %></td>
+                  <td class="px-3 py-2 font-mono text-palm-800"><%= sawRefs.C3 %></td>
+                  <td class="px-3 py-2 font-mono text-palm-800"><%= sawRefs.C4 %></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="text-[11px] text-slate-400 mt-1 italic">
-            *Formula normalisasi kriteria Benefit: \( r_{ij} = \frac{x_{ij}}{\max_i(x_{ij})} \).
+            *Formula normalisasi Benefit: \( r_{ij} = \frac{x_{ij}}{\max_i(x_{ij})} \); Cost: \( r_{ij} = \frac{\min_i(x_{ij})}{x_{ij}} \). Perhitungan internal memakai presisi penuh (pembulatan 4 desimal hanya pada tampilan).
           </p>
         </div>
 
@@ -395,7 +411,7 @@
               <span class="w-5 h-5 rounded-full bg-slate-200 text-slate-700 text-xs flex items-center justify-center mr-2 font-mono">2</span>
               Matriks Ternormalisasi (\( R \))
             </h4>
-            <span class="text-[11px] text-slate-400 font-mono">r_ij = x_ij / max(x_j)</span>
+            <span class="text-[11px] text-slate-400 font-mono"><%= hasCostCriteria ? 'Benefit: x/max | Cost: min/x' : 'r_ij = x_ij / max(x_j)' %></span>
           </div>
 
           <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -462,20 +478,21 @@
               <tbody class="divide-y divide-slate-100 bg-white">
                 <% calc.saw.ranking.forEach((item, index) => { 
                   const weightedItem = calc.saw.weightedMatrix.find(w => w.fertilizerCode === item.fertilizerCode);
+                  const displayRank = item.rank || (index + 1);
                 %>
-                  <tr class="hover:bg-slate-50/70 transition <%= index === 0 ? 'bg-palm-50/30 font-semibold' : '' %>">
+                  <tr class="hover:bg-slate-50/70 transition <%= displayRank === 1 ? 'bg-palm-50/30 font-semibold' : '' %>">
                     <td class="px-3 py-2.5">
-                      <% if (index === 0) { %>
+                      <% if (displayRank === 1) { %>
                         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-palm-600 text-white font-bold text-xs">
                           1
                         </span>
                       <% } else if (index === 1 && calc.saw.isEquivalent) { %>
                         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-purple-600 text-white font-bold text-xs" title="Pilihan Setara">
-                          2*
+                          <%= displayRank %>*
                         </span>
                       <% } else { %>
                         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-medium text-xs">
-                          <%= index + 1 %>
+                          <%= displayRank %>
                         </span>
                       <% } %>
                     </td>
@@ -490,8 +507,8 @@
                     <td class="px-4 py-2.5 text-center font-mono font-bold text-base text-palm-800 bg-palm-100/30">
                       <%= item.score.toFixed(4) %>
                     </td>
-                    <td class="px-3 py-2.5">
-                      <% if (index === 0) { %>
+                    <td class="px-3 py-2.5 space-x-1">
+                      <% if (displayRank === 1) { %>
                         <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
                           Rekomendasi Utama
                         </span>
@@ -501,6 +518,11 @@
                         </span>
                       <% } else { %>
                         <span class="text-slate-400 text-[11px]">Alternatif</span>
+                      <% } %>
+                      <% if (item.isTied) { %>
+                        <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                          Skor Sama
+                        </span>
                       <% } %>
                     </td>
                   </tr>

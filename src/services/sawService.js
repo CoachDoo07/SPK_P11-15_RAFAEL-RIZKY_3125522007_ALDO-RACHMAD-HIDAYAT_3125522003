@@ -1,32 +1,33 @@
 const db = require('../config/database');
-
-// Ambang batas selisih skor preferensi untuk status rekomendasi setara
-const EQUIVALENCE_THRESHOLD = process.env.EQUIVALENCE_THRESHOLD ? parseFloat(process.env.EQUIVALENCE_THRESHOLD) : 0.05;
+const {
+  VERSI_MESIN,
+  WEIGHT_TOLERANCE,
+  TIE_TOLERANCE,
+  PROJECT_VALUE_RANGE,
+  getEquivalenceThreshold,
+  SawValidationError,
+  computeSaw
+} = require('./saw');
 
 /**
- * Service Perhitungan SPK Metode SAW (Simple Additive Weighting)
- * 
- * Tahapan SAW:
- * 1. Penyusunan Matriks Keputusan (X) berdasarkan nilai kecocokan skala 1 - 5.
- * 2. Penentuan Nilai Maksimum (Benefit) atau Minimum (Cost) untuk setiap kriteria.
- * 3. Normalisasi Matriks Keputusan (R):
- *    - Kriteria Benefit : r_ij = x_ij / max(x_j)
- *    - Kriteria Cost    : r_ij = min(x_j) / x_ij
- * 4. Perhitungan Nilai Preferensi / Skor Akhir (V): V_i = sum(w_j * r_ij)
- *    (Penjumlahan dilakukan tanpa pembulatan awal agar presisi matematis terjaga).
- * 5. Perangkingan alternatif dari nilai preferensi tertinggi ke terendah.
- * 6. Pengecekan Pilihan Setara: jika |V_1 - V_2| < EQUIVALENCE_THRESHOLD (default 0.05).
- * 
- * Catatan Arsitektur & Agronomi (Kriteria C4 / terlalu_basah):
- * Sebanyak 5 baris data matriks kecocokan untuk C4 dengan subkriteria 'terlalu_basah'
- * tetap dipertahankan di basis data demi kelengkapan relasi matriks kecocokan (5 alternatif x seluruh subkriteria).
- * Namun dalam alur sistem, baris tersebut tidak pernah diproses oleh SawService.calculate()
- * karena aturan kelayakan waktu (Timing Suitability) langsung menetapkan status TUNDA
- * dan menghentikan proses sebelum perhitungan SAW demi mencegah pencucian hara (leaching).
+ * Adapter tipis untuk mengambil data dari SQLite dan memanggil mesin murni computeSaw().
+ * Logika matematika SAW berada sepenuhnya di src/services/saw/ tanpa akses DB/HTTP.
  */
 class SawService {
   static get EQUIVALENCE_THRESHOLD() {
-    return EQUIVALENCE_THRESHOLD;
+    return getEquivalenceThreshold();
+  }
+
+  static get VERSI_MESIN() {
+    return VERSI_MESIN;
+  }
+
+  static get WEIGHT_TOLERANCE() {
+    return WEIGHT_TOLERANCE;
+  }
+
+  static get TIE_TOLERANCE() {
+    return TIE_TOLERANCE;
   }
 
   /**
@@ -45,12 +46,12 @@ class SawService {
 
   /**
    * Mengambil nilai kecocokan spesifik untuk pupuk dan subkriteria tertentu.
-   * Melempar error jika baris matriks tidak ditemukan (Point 6).
+   * Melempar error jika baris matriks tidak ditemukan.
    */
   static getSuitabilityScore(criteriaCode, subcriteriaCode, fertilizerCode) {
     const row = db.prepare(`
-      SELECT score, rationale 
-      FROM suitability_matrix 
+      SELECT score, rationale
+      FROM suitability_matrix
       WHERE criteria_code = ? AND subcriteria_code = ? AND fertilizer_code = ?
     `).get(criteriaCode, subcriteriaCode, fertilizerCode);
 
@@ -62,17 +63,51 @@ class SawService {
   }
 
   /**
-   * Eksekusi Perhitungan SAW Lengkap
+   * Mengambil seluruh sel matriks kecocokan untuk kombinasi subkriteria yang dipilih.
+   * Pasangan yang kosong dibiarkan undefined agar divalidasi oleh aturan V04 di mesin SAW.
+   */
+  static getMatrixValuesForSelection(criteriaList, fertilizers, selectedSubcriteria) {
+    const values = {};
+    const rationales = {};
+
+    const stmt = db.prepare(`
+      SELECT score, rationale
+      FROM suitability_matrix
+      WHERE criteria_code = ? AND subcriteria_code = ? AND fertilizer_code = ?
+    `);
+
+    for (const fert of fertilizers) {
+      values[fert.code] = {};
+      rationales[fert.code] = {};
+
+      for (const crit of criteriaList) {
+        const subCode = selectedSubcriteria[crit.code];
+        if (!subCode) {
+          continue;
+        }
+        const row = stmt.get(crit.code, subCode, fert.code);
+        if (row) {
+          values[fert.code][crit.code] = row.score;
+          rationales[fert.code][crit.code] = row.rationale;
+        }
+      }
+    }
+
+    return { values, rationales };
+  }
+
+  /**
+   * Adapter perhitungan SAW lengkap dari parameter kondisi input pengguna.
+   * Seluruh hasil numerik dipertahankan dalam presisi penuh (pembulatan hanya di view EJS).
    * @param {object} inputConditions - { leafCondition, growthPhase, mediaPh, mediaMoisture }
-   * @returns {object} hasil perhitungan SAW lengkap
+   * @returns {object} hasil perhitungan SAW lengkap (kompatibel dengan controller & view)
    */
   static calculate(inputConditions) {
-    const { leafCondition, growthPhase, mediaPh, mediaMoisture } = inputConditions;
+    const { leafCondition, growthPhase, mediaPh, mediaMoisture } = inputConditions || {};
 
     const criteriaList = this.getCriteria();
     const fertilizers = this.getFertilizers();
 
-    // Mapping kriteria ke subkriteria yang dipilih pengguna
     const selectedSubcriteria = {
       C1: leafCondition,
       C2: growthPhase,
@@ -80,169 +115,104 @@ class SawService {
       C4: mediaMoisture
     };
 
-    // 1. Matriks Keputusan (X) & Penentuan Batas Ekstrem (Max / Min)
-    const decisionMatrix = [];
-    const maxPerCriteria = {};
-    const minPerCriteria = {};
+    const { values, rationales } = this.getMatrixValuesForSelection(
+      criteriaList,
+      fertilizers,
+      selectedSubcriteria
+    );
 
-    for (const crit of criteriaList) {
-      maxPerCriteria[crit.code] = 0;
-      minPerCriteria[crit.code] = Infinity;
-    }
+    const domainCriteria = criteriaList.map(c => ({
+      code: c.code,
+      name: c.name,
+      direction: (c.type || '').toLowerCase(),
+      weight: c.weight,
+      unit: 'skala 1-5'
+    }));
 
-    for (const fert of fertilizers) {
-      const rowScores = {};
-      const rowRationales = {};
+    const domainAlternatives = fertilizers.map(f => ({
+      code: f.code,
+      name: f.name,
+      category: f.category,
+      nutrientContent: f.nutrient_content
+    }));
 
-      for (const crit of criteriaList) {
-        const subCode = selectedSubcriteria[crit.code];
-        const { score, rationale } = this.getSuitabilityScore(crit.code, subCode, fert.code);
-        rowScores[crit.code] = score;
-        rowRationales[crit.code] = rationale;
-
-        if (score > maxPerCriteria[crit.code]) {
-          maxPerCriteria[crit.code] = score;
-        }
-        if (score < minPerCriteria[crit.code]) {
-          minPerCriteria[crit.code] = score;
-        }
-      }
-
-      decisionMatrix.push({
-        fertilizerCode: fert.code,
-        fertilizerName: fert.name,
-        category: fert.category,
-        nutrientContent: fert.nutrient_content,
-        scores: rowScores,
-        rationales: rowRationales
-      });
-    }
-
-    // 2. Normalisasi Matriks (R)
-    // Sesuai kriteria:
-    // - Benefit: r_ij = x_ij / max(x_j)
-    // - Cost   : r_ij = min(x_j) / x_ij
-    const normalizedMatrix = [];
-    const rawNormalized = [];
-
-    for (const row of decisionMatrix) {
-      const normValues = {};
-      const rawRowNorm = {};
-
-      for (const crit of criteriaList) {
-        const isCost = (crit.type || '').toLowerCase() === 'cost';
-        let normVal;
-
-        if (isCost) {
-          const minVal = minPerCriteria[crit.code] !== Infinity ? minPerCriteria[crit.code] : 1;
-          normVal = minVal / (row.scores[crit.code] || 1);
-        } else {
-          const maxVal = maxPerCriteria[crit.code] || 1;
-          normVal = row.scores[crit.code] / maxVal;
-        }
-
-        rawRowNorm[crit.code] = normVal;
-        // Pembulatan hanya untuk kebutuhan display tampilan tabel
-        normValues[crit.code] = Number(normVal.toFixed(4));
-      }
-
-      rawNormalized.push({
-        fertilizerCode: row.fertilizerCode,
-        values: rawRowNorm
-      });
-
-      normalizedMatrix.push({
-        fertilizerCode: row.fertilizerCode,
-        fertilizerName: row.fertilizerName,
-        values: normValues
-      });
-    }
-
-    // 3. Matriks Terbobot & Perhitungan Nilai Preferensi (V)
-    // V_i = sum(w_j * r_ij)
-    // Menjumlahkan nilai murni unrounded agar tidak terjadi deviasi akumulasi pembulatan
-    const weights = {};
-    criteriaList.forEach(c => { weights[c.code] = c.weight; });
-
-    const weightedMatrix = [];
-    const ranking = [];
-
-    for (let i = 0; i < normalizedMatrix.length; i++) {
-      const normRow = normalizedMatrix[i];
-      const rawNormRow = rawNormalized[i];
-      let finalScore = 0;
-      const weightedRow = {};
-
-      for (const crit of criteriaList) {
-        const w = weights[crit.code];
-        const rawR = rawNormRow.values[crit.code];
-        const weightedVal = w * rawR;
-        weightedRow[crit.code] = Number(weightedVal.toFixed(4));
-        finalScore += weightedVal;
-      }
-
-      const fertDetail = fertilizers.find(f => f.code === normRow.fertilizerCode);
-
-      weightedMatrix.push({
-        fertilizerCode: normRow.fertilizerCode,
-        fertilizerName: normRow.fertilizerName,
-        values: weightedRow
-      });
-
-      ranking.push({
-        fertilizerCode: normRow.fertilizerCode,
-        fertilizerName: normRow.fertilizerName,
-        category: fertDetail ? fertDetail.category : '',
-        nutrientContent: fertDetail ? fertDetail.nutrient_content : '',
-        score: Number(finalScore.toFixed(4)),
-        scorePercent: Number((finalScore * 100).toFixed(2))
-      });
-    }
-
-    // Urutkan ranking dari skor tertinggi ke terendah
-    ranking.sort((a, b) => b.score - a.score);
-
-    // Tambahkan nomor peringkat
-    ranking.forEach((item, index) => {
-      item.rank = index + 1;
+    const sawOutput = computeSaw({
+      criteria: domainCriteria,
+      alternatives: domainAlternatives,
+      values,
+      valueRange: PROJECT_VALUE_RANGE
     });
 
-    // 4. Pengecekan Pilihan Setara (Tie-Breaking Rule)
-    let isEquivalent = false;
+    const decisionMatrix = fertilizers.map(fert => ({
+      fertilizerCode: fert.code,
+      fertilizerName: fert.name,
+      category: fert.category,
+      nutrientContent: fert.nutrient_content,
+      scores: { ...sawOutput.values[fert.code] },
+      rationales: { ...(rationales[fert.code] || {}) }
+    }));
+
+    const normalizedMatrix = fertilizers.map(fert => ({
+      fertilizerCode: fert.code,
+      fertilizerName: fert.name,
+      values: { ...sawOutput.normalized[fert.code] }
+    }));
+
+    const weightedMatrix = fertilizers.map(fert => ({
+      fertilizerCode: fert.code,
+      fertilizerName: fert.name,
+      values: { ...sawOutput.contributions[fert.code] }
+    }));
+
+    const ranking = sawOutput.ranking.map(item => ({
+      fertilizerCode: item.code,
+      fertilizerName: item.name,
+      category: item.category || '',
+      nutrientContent: item.nutrientContent || '',
+      score: item.score,
+      scorePercent: item.scorePercent,
+      rank: item.rank,
+      isTied: item.isTied,
+      tiedWith: item.tiedWith
+    }));
+
     let equivalenceDetails = null;
-
-    if (ranking.length >= 2) {
-      const top1 = ranking[0];
-      const top2 = ranking[1];
-      const diff = Number(Math.abs(top1.score - top2.score).toFixed(4));
-
-      if (diff < EQUIVALENCE_THRESHOLD) {
-        isEquivalent = true;
-        equivalenceDetails = {
-          fertilizer1: top1,
-          fertilizer2: top2,
-          difference: diff,
-          threshold: EQUIVALENCE_THRESHOLD,
-          message: `Rekomendasi Setara: Alternatif ${top1.fertilizerName} (Skor: ${top1.score}) dan ${top2.fertilizerName} (Skor: ${top2.score}) memiliki selisih nilai sangat tipis (${diff} < ${EQUIVALENCE_THRESHOLD}). Keduanya berstatus setara dan dapat dipilih sesuai ketersediaan stok di gudang pembibitan.`
-        };
-      }
+    if (sawOutput.isEquivalent && ranking.length >= 2) {
+      equivalenceDetails = {
+        fertilizer1: ranking[0],
+        fertilizer2: ranking[1],
+        difference: sawOutput.equivalenceDetails.difference,
+        threshold: sawOutput.equivalenceThreshold,
+        message: sawOutput.equivalenceDetails.message
+      };
     }
 
     return {
+      engineVersion: sawOutput.engineVersion,
       criteriaList,
-      weights,
+      weights: sawOutput.weights,
       selectedSubcriteria,
       decisionMatrix,
-      maxPerCriteria,
-      minPerCriteria,
+      maxPerCriteria: sawOutput.maxPerCriteria,
+      minPerCriteria: sawOutput.minPerCriteria,
+      references: sawOutput.references,
+      referenceDetails: sawOutput.referenceDetails,
       normalizedMatrix,
       weightedMatrix,
+      normalized: sawOutput.normalized,
+      contributions: sawOutput.contributions,
+      scores: sawOutput.scores,
       ranking,
       topAlternative: ranking[0],
-      isEquivalent,
-      equivalenceDetails
+      hasTie: sawOutput.hasTie,
+      tiedGroups: sawOutput.tiedGroups,
+      isEquivalent: sawOutput.isEquivalent,
+      equivalenceDetails,
+      warnings: sawOutput.warnings
     };
   }
 }
+
+SawService.SawValidationError = SawValidationError;
 
 module.exports = SawService;

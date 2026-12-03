@@ -66,23 +66,29 @@ const rec5 = db.prepare("SELECT * FROM recommendations WHERE batch_code = 'BS-20
 
 // Verifikasi BS-001
 assert.strictEqual(rec1.top_fertilizer_name, 'Urea');
-assert.strictEqual(rec1.top_score, 0.95);
+assert.ok(Math.abs(rec1.top_score - 0.95) < 1e-9);
+assert.strictEqual(Number(rec1.top_score.toFixed(4)), 0.95);
 assert.strictEqual(rec1.is_equivalent, 1);
 assert.strictEqual(rec1.second_fertilizer_name, 'NPK Majemuk');
-assert.strictEqual(rec1.second_score, 0.93);
+assert.ok(Math.abs(rec1.second_score - 0.93) < 1e-9);
+assert.strictEqual(Number(rec1.second_score.toFixed(4)), 0.93);
 console.log('   ✓ Sampel BS-001 konsisten: Urea (0.95), NPK (0.93), setara');
 
 // Verifikasi BS-002 (skor kedua harus 0.90, bukan 0.75)
 assert.strictEqual(rec2.top_fertilizer_name, 'Pupuk Organik Cair (POC)');
-assert.strictEqual(rec2.top_score, 1.0);
-assert.strictEqual(rec2.second_score, 0.90);
+assert.ok(Math.abs(rec2.top_score - 1.0) < 1e-9);
+assert.strictEqual(Number(rec2.top_score.toFixed(4)), 1.0);
+assert.ok(Math.abs(rec2.second_score - 0.90) < 1e-9);
+assert.strictEqual(Number(rec2.second_score.toFixed(4)), 0.90);
 console.log('   ✓ Sampel BS-002 konsisten: POC (1.0), skor kedua NPK (0.90)');
 
 // Verifikasi BS-004 (peringkat 1 NPK 0.85, peringkat 2 SP-36 0.83, selisih 0.02 = setara)
 assert.strictEqual(rec4.top_fertilizer_name, 'NPK Majemuk');
-assert.strictEqual(rec4.top_score, 0.85);
+assert.ok(Math.abs(rec4.top_score - 0.85) < 1e-9);
+assert.strictEqual(Number(rec4.top_score.toFixed(4)), 0.85);
 assert.strictEqual(rec4.second_fertilizer_name, 'SP-36');
-assert.strictEqual(rec4.second_score, 0.83);
+assert.ok(Math.abs(rec4.second_score - 0.83) < 1e-9);
+assert.strictEqual(Number(rec4.second_score.toFixed(4)), 0.83);
 assert.strictEqual(rec4.is_equivalent, 1);
 console.log('   ✓ Sampel BS-004 konsisten: NPK (0.85), SP-36 (0.83), is_equivalent = 1');
 

@@ -1,5 +1,6 @@
 const db = require('../config/database');
 const { resetMatrixToDefault } = require('../config/seed');
+const { WEIGHT_TOLERANCE, validateCriteriaAndWeights } = require('../services/saw');
 
 class SettingsController {
   /**
@@ -16,9 +17,9 @@ class SettingsController {
         ORDER BY sm.criteria_code ASC, sm.subcriteria_code ASC, sm.fertilizer_code ASC
       `).all();
 
-      // Hitung total bobot saat ini
+      // Hitung total bobot saat ini dengan toleransi konsisten mesin SAW (WEIGHT_TOLERANCE = 1e-6)
       const totalWeight = criteria.reduce((sum, c) => sum + Number(c.weight), 0);
-      const isWeightValid = Math.abs(totalWeight - 1.0) < 0.001;
+      const isWeightValid = Math.abs(totalWeight - 1.0) <= WEIGHT_TOLERANCE;
 
       // Group matrix by subcriteria
       const groupedMatrix = {};
@@ -40,8 +41,10 @@ class SettingsController {
         criteria,
         fertilizers,
         groupedMatrix,
-        totalWeight: Number(totalWeight.toFixed(4)),
-        isWeightValid
+        matrixRowCount: matrixRows.length,
+        totalWeight,
+        isWeightValid,
+        weightTolerance: WEIGHT_TOLERANCE
       });
     } catch (error) {
       console.error('Error on settings index:', error);
@@ -50,46 +53,40 @@ class SettingsController {
   }
 
   /**
-   * Update Bobot Kriteria (Validasi Total Bobot Harus = 1.0)
+   * Update Bobot Kriteria (Validasi V01-V02: Total Bobot = 1.0 dalam WEIGHT_TOLERANCE = 1e-6)
    */
   static updateWeights(req, res) {
     try {
-      const criteriaList = db.prepare('SELECT code FROM criteria ORDER BY code ASC').all();
+      const criteriaList = db.prepare('SELECT * FROM criteria ORDER BY code ASC').all();
       const weights = {};
-      let total = 0;
 
       for (const c of criteriaList) {
         const fieldName = `w_${c.code}`;
         const rawVal = req.body[fieldName];
-        const val = Number(rawVal);
+        const trimmedVal = rawVal !== undefined && rawVal !== null ? String(rawVal).trim() : '';
+        const val = trimmedVal === '' ? NaN : Number(trimmedVal);
 
-        if (rawVal === undefined || rawVal === '' || !Number.isFinite(val) || isNaN(val)) {
+        if (trimmedVal === '' || typeof val !== 'number' || !Number.isFinite(val)) {
           req.session.flash = {
             type: 'error',
-            message: `Nilai bobot kriteria ${c.code} harus berupa angka valid!`
-          };
-          return res.redirect('/pengaturan');
-        }
-
-        if (val < 0 || val > 1) {
-          req.session.flash = {
-            type: 'error',
-            message: `Nilai bobot kriteria ${c.code} harus bernilai antara 0 sampai 1 (tidak boleh bernilai negatif)!`
+            message: `V01: Nilai bobot kriteria ${c.code} harus berupa angka terhingga yang valid!`
           };
           return res.redirect('/pengaturan');
         }
 
         weights[c.code] = val;
-        total += val;
       }
 
-      if (Math.abs(total - 1.0) > 0.001) {
-        req.session.flash = {
-          type: 'error',
-          message: `Total bobot kriteria harus tepat bernilai 1.00 (100%). Total input saat ini: ${total.toFixed(4)}.`
-        };
-        return res.redirect('/pengaturan');
-      }
+      // Validasi domain V01 & V02 (menolak bobot negatif, > 1, arah invalid, dan jumlah != 1 diluar WEIGHT_TOLERANCE)
+      validateCriteriaAndWeights(
+        criteriaList.map(c => ({
+          code: c.code,
+          name: c.name,
+          direction: (c.type || 'benefit').toLowerCase(),
+          weight: weights[c.code]
+        })),
+        { weightTolerance: WEIGHT_TOLERANCE }
+      );
 
       const updateStmt = db.prepare('UPDATE criteria SET weight = ? WHERE code = ?');
       const transaction = db.transaction(() => {
@@ -108,7 +105,7 @@ class SettingsController {
       console.error('Error updating weights:', error);
       req.session.flash = {
         type: 'error',
-        message: 'Gagal memperbarui bobot kriteria.'
+        message: error && error.isDomainError ? error.message : 'Gagal memperbarui bobot kriteria.'
       };
       res.redirect('/pengaturan');
     }

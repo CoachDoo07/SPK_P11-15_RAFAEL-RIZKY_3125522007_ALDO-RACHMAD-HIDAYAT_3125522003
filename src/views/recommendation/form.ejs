@@ -97,6 +97,7 @@
   </div>
 
   <!-- MAIN INPUT FORM -->
+  <% const weightMap = {}; (criteria || []).forEach(c => { weightMap[c.code] = Number(c.weight); }); %>
   <form id="recommendation-form" action="/rekomendasi/hitung" method="POST" class="space-y-6">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
@@ -143,7 +144,7 @@
           <span>Kondisi Morfologi Daun</span>
         </div>
         <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-palm-100 text-palm-800 border border-palm-200">
-          Bobot: 0.35 (35%)
+          Bobot: <%= (weightMap.C1 ?? 0.35).toFixed(2) %> (<%= Math.round((weightMap.C1 ?? 0.35) * 100) %>%)
         </span>
       </div>
 
@@ -228,7 +229,7 @@
           <span>Fase Pertumbuhan Bibit</span>
         </div>
         <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-palm-100 text-palm-800 border border-palm-200">
-          Bobot: 0.25 (25%)
+          Bobot: <%= (weightMap.C2 ?? 0.25).toFixed(2) %> (<%= Math.round((weightMap.C2 ?? 0.25) * 100) %>%)
         </span>
       </div>
 
@@ -300,7 +301,7 @@
               <span>Tingkat Keasaman (pH Media)</span>
             </div>
             <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-palm-100 text-palm-800 border border-palm-200">
-              Bobot: 0.20 (20%)
+              Bobot: <%= (weightMap.C3 ?? 0.20).toFixed(2) %> (<%= Math.round((weightMap.C3 ?? 0.20) * 100) %>%)
             </span>
           </div>
 
@@ -350,7 +351,7 @@
               <span>Kelembapan Media Tanam</span>
             </div>
             <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-palm-100 text-palm-800 border border-palm-200">
-              Bobot: 0.20 (20%)
+              Bobot: <%= (weightMap.C4 ?? 0.20).toFixed(2) %> (<%= Math.round((weightMap.C4 ?? 0.20) * 100) %>%)
             </span>
           </div>
 

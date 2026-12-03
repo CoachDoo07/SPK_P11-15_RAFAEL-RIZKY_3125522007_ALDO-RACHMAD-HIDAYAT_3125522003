@@ -295,9 +295,12 @@ class RecommendationController {
       res.redirect(`/rekomendasi/hasil/${result.lastInsertRowid}`);
     } catch (error) {
       console.error('Error on postCalculate:', error);
+      const errorMessage = error && error.isDomainError
+        ? error.message
+        : 'Gagal melakukan perhitungan rekomendasi.';
       req.session.flash = {
         type: 'error',
-        message: 'Gagal melakukan perhitungan rekomendasi.'
+        message: errorMessage
       };
       res.redirect('/rekomendasi/baru');
     }

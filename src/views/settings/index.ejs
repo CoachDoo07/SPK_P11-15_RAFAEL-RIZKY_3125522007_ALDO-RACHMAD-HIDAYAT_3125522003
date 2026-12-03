@@ -42,7 +42,7 @@
 
       <!-- Real-time weight badge -->
       <div id="weight-indicator" class="px-3 py-1 rounded-xl text-xs font-bold font-mono <%= isWeightValid ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-red-100 text-red-800 border border-red-300' %>">
-        Total Bobot: <span id="total-weight-display"><%= totalWeight.toFixed(2) %></span> / 1.00
+        Total Bobot: <span id="total-weight-display"><%= Math.abs(totalWeight - 1.0) <= weightTolerance ? totalWeight.toFixed(2) : Number(totalWeight.toFixed(6)) %></span> / 1.00
       </div>
     </div>
 
@@ -60,8 +60,8 @@
             <label for="w_<%= c.code %>" class="block font-semibold text-slate-800 text-xs mb-1">
               <%= c.name %>
             </label>
-            <input type="number" step="0.01" min="0.01" max="1" id="w_<%= c.code %>" name="w_<%= c.code %>" 
-              value="<%= Number(c.weight).toFixed(2) %>" <%= user ? '' : 'disabled' %> required
+            <input type="number" step="any" min="0" max="1" id="w_<%= c.code %>" name="w_<%= c.code %>" 
+              value="<%= Number(c.weight) %>" <%= user ? '' : 'disabled' %> required
               class="weight-input w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-palm-500 font-mono font-bold text-sm bg-white">
             <p class="text-[11px] text-slate-400 mt-1 line-clamp-2"><%= c.description %></p>
           </div>
@@ -118,7 +118,7 @@
         </p>
       </div>
       <span class="text-xs font-mono font-medium text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-        Total 60 Kombinasi
+        Total <%= typeof matrixRowCount !== 'undefined' ? matrixRowCount : 65 %> Kombinasi
       </span>
     </div>
 
@@ -252,12 +252,20 @@
 
 <!-- Script Live Weight Calculator & Modal -->
 <script>
+  const WEIGHT_TOLERANCE = <%= typeof weightTolerance !== 'undefined' ? weightTolerance : 1e-6 %>;
+
   function recalculateWeights() {
     const inputs = document.querySelectorAll('.weight-input');
     let sum = 0;
+    let hasNegativeOrInvalid = false;
     inputs.forEach(inp => {
-      const val = parseFloat(inp.value) || 0;
-      sum += val;
+      const raw = inp.value.trim();
+      const val = raw === '' ? NaN : Number(raw);
+      if (!Number.isFinite(val) || val < 0 || val > 1) {
+        hasNegativeOrInvalid = true;
+      } else {
+        sum += val;
+      }
     });
 
     const display = document.getElementById('total-weight-display');
@@ -265,9 +273,10 @@
     const msg = document.getElementById('weight-validation-msg');
     const btn = document.getElementById('btn-save-weights');
 
-    if (display) display.textContent = sum.toFixed(2);
+    const isValid = !hasNegativeOrInvalid && Math.abs(sum - 1.0) <= WEIGHT_TOLERANCE;
+    const formattedSum = isValid ? sum.toFixed(2) : Number(sum.toFixed(6)).toString();
 
-    const isValid = Math.abs(sum - 1.0) < 0.001;
+    if (display) display.textContent = formattedSum;
 
     if (indicator) {
       if (isValid) {
@@ -278,12 +287,15 @@
     }
 
     if (msg) {
-      if (isValid) {
+      if (hasNegativeOrInvalid) {
+        msg.className = 'text-xs text-red-600 font-semibold';
+        msg.innerHTML = '<i class="fas fa-exclamation-circle mr-1"></i> Setiap bobot harus bernilai antara 0 sampai 1 (tidak boleh negatif atau kosong)!';
+      } else if (isValid) {
         msg.className = 'text-xs text-emerald-700 font-semibold';
-        msg.innerHTML = '<i class="fas fa-check-circle mr-1"></i> Total bobot tepat 1.00 (100%). Siap disimpan.';
+        msg.innerHTML = '<i class="fas fa-check-circle mr-1"></i> Total bobot tepat 1.00 (toleransi 1e-6). Siap disimpan.';
       } else {
         msg.className = 'text-xs text-red-600 font-semibold';
-        msg.innerHTML = `<i class="fas fa-exclamation-circle mr-1"></i> Total bobot saat ini ${sum.toFixed(2)}. Wajib bernilai tepat 1.00!`;
+        msg.innerHTML = `<i class="fas fa-exclamation-circle mr-1"></i> Total bobot saat ini ${formattedSum}. Wajib bernilai tepat 1.00 (toleransi 1e-6)!`;
       }
     }
 
